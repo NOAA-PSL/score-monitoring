@@ -33,8 +33,8 @@ from score_db import file_utils
 score_hv_harvester = 'soca_diags'
 
 variables = ['seaIceFraction',
-             'salinity',
-             'waterTemperature',
+             #'salinity',
+             #'waterTemperature',
              'seaSurfaceTemperature'
              ]
              
