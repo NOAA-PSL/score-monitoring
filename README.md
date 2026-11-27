@@ -128,13 +128,13 @@ tritanopia (CIELAB ΔE ≥ 16).
 Limitations: build_gsinfo-fix has no dated convinfo before 2022, so earlier
 cycles are judged against `convinfo/1900010100` (the merged convinfo), which
 also lists platforms not yet launched. Conventional rows cover the types GSI
-summarises in gsistat (ps, t, q, uv, gps); other convinfo types cannot be
-checked.
+summarises in gsistat (ps, t, q, uv, gps, pw, sst, tcp); other convinfo
+types cannot be checked.
 
 **Figures.** Each page is drawn as separate satellite radiance, ozone and
 conventional figures, so the text stays legible at print size. A group too
 long for one figure is split into parts (`_p1`, `_p2`, ...); conventional
-parts keep each variable (ps, t, q, uv, gps) whole where it fits, with a gap
+parts keep each variable (ps, t, q, uv, gps, pw, sst, tcp) whole where it fits, with a gap
 between variables.
 
 * Sizes follow the [AMS figure guidelines](https://www.ametsoc.org/ams/publications/author-information/figure-information-for-authors/):
