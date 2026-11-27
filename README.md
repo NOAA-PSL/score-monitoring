@@ -95,7 +95,11 @@ python scripts/obs_usage_dashboard.py --gsistat-dir /path/to/gsistats \
   repositories are cached under `--cache-dir` (default
   `~/.cache/score-monitoring`).
 * A satellite sensor is one row: if any intended channel is not assimilated
-  the sensor is not green for that cycle. `--iterations` chooses which GSI
+  the sensor is not green for that cycle. A channel counts as assimilated
+  only when its per-channel `nobs_used` is positive **and** its variance is
+  positive; GSI prints a negative variance for channels it did not
+  assimilate, including channels it switched off after the `RADINFO_READ`
+  echo (e.g. no bias-correction coefficients). `--iterations` chooses which GSI
   outer iterations must show assimilation (default: all). An ozone sensor is
   checked as a whole (its `o-g` summary must show obs assimilated in each of
   those iterations); its levels are not checked individually.
