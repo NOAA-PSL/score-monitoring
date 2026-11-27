@@ -27,8 +27,10 @@ RADIANCE, OZONE, CONVENTIONAL = 'Satellite radiance', 'Ozone', 'Conventional'
 GROUPS = (RADIANCE, OZONE, CONVENTIONAL)
 
 # conventional variables printed in gsistat fit tables -> convinfo otype
+# (statsconv.f90 calls dtast for each; pw, sst and tcp are single-level)
 CONVENTIONAL_VARIABLES = OrderedDict(
-    [('ps', 'ps'), ('t', 't'), ('q', 'q'), ('uv', 'uv'), ('gps', 'gps')])
+    [('ps', 'ps'), ('t', 't'), ('q', 'q'), ('uv', 'uv'), ('gps', 'gps'),
+     ('pw', 'pw'), ('sst', 'sst'), ('tcp', 'tcp')])
 
 ASSIMILATE, MONITOR, OFF = 'assimilate', 'monitor', 'off'
 
