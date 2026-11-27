@@ -151,6 +151,19 @@ def test_partial_unexpected_and_staged_not_assimilated(gsinfo_repo):
     assert status(results, RADIANCE, 'amsua_n15') == 'not_used'
 
 
+def test_channel_with_negative_variance_is_not_assimilated(gsinfo_repo):
+    # GSI resets a channel to iuse < 1 after the RADINFO echo (e.g. no bias
+    # coefficients); statsrad then still counts nobs_used but negates var
+    lines = gsistat()
+    row = next(i for i, line in enumerate(lines) if line.startswith('    2     2 amsua_n15'))
+    lines[row] = lines[row].replace('   1.000 ', '  -1.000 ', 1)
+    usage = parse_lines(lines)
+    assert usage.rad_channels[1][('amsua_n15', 2)] == 0
+    assert usage.rad_channels[1][('amsua_n15', 1)] == 500
+    results = evaluate(lines, gsinfo_repo)
+    assert status(results, RADIANCE, 'amsua_n15') == 'partial'
+
+
 def test_summary_rows_of_one_sensor_are_added():
     """GSI prints one ``o-g`` row per obs_input entry, so a later row with no
     obs assimilated must not hide an earlier one: entries sharing a platform

@@ -9,8 +9,12 @@ usage evidence needed by the observation usage dashboard.
 Only the parts of the log that show whether observations were staged (read)
 and assimilated are kept:
 
-* RADINFO_READ / OZINFO_READ usage flags that the run actually used
-* radiance per-channel diagnostics (nobs_used per outer iteration)
+* RADINFO_READ / OZINFO_READ usage flags as echoed when the info files are
+  read (GSI may still turn channels off afterwards, e.g. radinfo.f90 resets
+  channels missing from the bias files, so the echo alone is not evidence)
+* radiance per-channel diagnostics: nobs_used per outer iteration, counted
+  as assimilated only when the channel variance is positive (statsrad.f90
+  prints a negative variance for channels with iuse_rad < 1)
 * radiance and ozone ``o-g NN rad|oz sat inst read keep assim ...`` summaries
 * conventional fit tables (``o-g NN var asm|rej|mon typ styp ... count``)
 """
@@ -45,7 +49,7 @@ class CycleUsage:
     oz_config: dict = field(default_factory=dict)  # sensor -> {level: use}
     rad_summary: dict = field(default_factory=dict)  # it -> {(sat, inst): (read, keep, assim)}
     oz_summary: dict = field(default_factory=dict)  # it -> {(sat, inst): (read, keep, assim)}
-    rad_channels: dict = field(default_factory=dict)  # it -> {(sensor, chan): nobs_used}
+    rad_channels: dict = field(default_factory=dict)  # it -> {(sensor, chan): nobs assimilated}
     conventional: dict = field(default_factory=dict)  # it -> {(var, use, typ, styp): count}
     rad_summary_headers: int = 0
     conventional_headers: int = 0
@@ -154,15 +158,18 @@ def parse_lines(lines, path=''):
         #   index chan sensor nobs_used nobs_tossed var bias_pre bias_post ...
         # rows are accepted only when index/chan/sensor match RADINFO, which
         # excludes the similarly formatted ozone per-level diagnostics.
+        # statsrad prints var negated for channels GSI did not assimilate
+        # (iuse_rad < 1), which still count obs in nobs_used.
         if rad_index and stripped[:1].isdigit():
             fields = stripped.split()
             if len(fields) == 11 and fields[0].isdigit() and fields[1].isdigit():
                 expected = rad_index.get(int(fields[0]))
                 if expected == (fields[2].lower(), int(fields[1])):
                     try:
-                        pending_channels.append((expected, int(fields[3])))
+                        nobs = int(fields[3]) if float(fields[5]) > 0 else 0
                     except ValueError:
-                        pass
+                        continue
+                    pending_channels.append((expected, nobs))
 
     if rad_remaining or oz_remaining:
         usage.warnings.append('usage flag table truncated')
