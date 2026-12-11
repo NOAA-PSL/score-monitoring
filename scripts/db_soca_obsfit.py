@@ -36,7 +36,7 @@ variables = ['seaIceFraction',
              #'salinity',
              #'waterTemperature',
              'seaSurfaceTemperature',
-             'absoluteDynamicTopography',
+             #'absoluteDynamicTopography',
              ]
              
 statistics = ['rms', 'mean', 'median','StdDev', 'minimum', 'maximum', 'count']
