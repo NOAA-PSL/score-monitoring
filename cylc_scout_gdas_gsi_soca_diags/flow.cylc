@@ -27,7 +27,7 @@
 	description = "Calculate statistics from the SFS reanalysis scout runs and UFS-replay extensions"
 
 # parameters 
-{% set MAIL_ADDRESS = 'Adam.Schneider@noaa.gov' %}
+{% set MAIL_ADDRESS = 'user@example.com' %}
 {% set INITIAL_CYCLE_POINT = '19790101T12' %}
 {% set FINAL_CYCLE_POINT = '20250930T18' %}
 {% set ENV_PATH = 'weakly_coupled_scoutrun_monitoring.env' %}
