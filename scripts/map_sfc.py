@@ -1185,16 +1185,16 @@ def run(append=True):
     
     if append:
         surface_mapper.update_running_total_file(var_list=[
-                                           surface_mapper.pwv_var,
-                                           surface_mapper.lhtfl_var,
-                                           surface_mapper.shtfl_var,
-                                           surface_mapper.sfc_t_var,
+                                           #surface_mapper.pwv_var,
+                                           #surface_mapper.lhtfl_var,
+                                           #surface_mapper.shtfl_var,
+                                           #surface_mapper.sfc_t_var,
                                            surface_mapper.t2m_var,
                                            surface_mapper.snow_cover_var,
                                            surface_mapper.snow_depth_var,
-                                           surface_mapper.precip_rate_var,
-                                           surface_mapper.u_wind_10m_var,
-                                           surface_mapper.v_wind_10m_var,
+                                           #surface_mapper.precip_rate_var,
+                                           #surface_mapper.u_wind_10m_var,
+                                           #surface_mapper.v_wind_10m_var,
                                            surface_mapper.soil_t1_var,
                                            surface_mapper.soil_w1_var
                                        ],
