@@ -97,7 +97,7 @@ s3 = boto3.resource('s3', aws_access_key_id=AWS_ACCESS_KEY_ID, aws_secret_access
 
 bucket = s3.Bucket(os.getenv('STORAGE_LOCATION_BUCKET'))
 prefix = datetime_obj.strftime(os.getenv('STORAGE_LOCATION_KEY') + "/")
-file_name = dt.datetime.strftime(datetime_obj, format = 'd5294_geosit_jan18.ana_stats.log.%Y%m%d_%Hz.txt')
+file_name = dt.datetime.strftime(datetime_obj, format = 'd5294_geosit_jan08.ana_stats.log.%Y%m%d_%Hz.txt')
 
 work_dir = os.getenv('CYLC_TASK_WORK_DIR')
 file_path =  os.path.join(work_dir, file_name)
