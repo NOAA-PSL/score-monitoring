@@ -46,7 +46,7 @@
 {% endif %}
 
 [task parameters]
-    stats = file_count, gsi_conv_obsfit, gsi_obsfit
+    stats = file_count, gsi_conv_obsfit, gsi_obsfit, soca_obsfit
     daily_background_stats = daily_mean_surface_background
     daily_analysis_stats = daily_mean_surface_analysis
 
