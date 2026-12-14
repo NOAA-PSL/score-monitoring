@@ -1,8 +1,17 @@
 #!/usr/bin/env python
 
 """Script to download data from an S3 bucket, process it and render  maps.
+
+The maps of the SOCA observation-minus-background (O − B) follow
+figure_style: observation locations on Mercator maps (polar sea ice maps on
+NSIDC EASE-Grid 2.0), ETOPO 2022 elevation contours as background
+(prepare_topography.py, $SCORE_TOPOGRAPHY), labeled gridlines, a scale bar,
+colorCET colour maps, AMS widths, and a caption (.txt) and PDF next to each
+PNG. The surface maps of the sst_* files are movie frames, drawn with the dark
+theme.
 """
 
+import re
 import sys
 from datetime import datetime
 from dotenv import load_dotenv
@@ -16,22 +25,96 @@ from botocore.client import Config
 from botocore.errorfactory import ClientError
 import cartopy.crs as ccrs
 from matplotlib import pyplot as plt
-import matplotlib.ticker as mticker
 from netCDF4 import Dataset
 import numpy as np
-import cartopy.feature as cfeature
 from matplotlib.colors import BoundaryNorm
 
-import colorcet as cc
+import figure_style
+import prepare_topography
 
 NETCDF_FILL_VALUE = 9.969209968386869e+36
 
 MEAN_SLP = 101325 # Pa
 EARTH_RADIUS = 6.37 * 10**6 # meters
 
-FONTNAME = 'Noto Serif CJK JP'
-FONTSIZE = 10
-FONTCOLOR = 'black'
+# Ocean maps of observation locations: Mercator, without the polar caps.
+MERCATOR = ccrs.Mercator(central_longitude=200)
+MERCATOR_EXTENT = [-180, 180, -80, 80]
+# Surface maps ({base_name}_{datetime}_sfc.png) of the diagnostics files whose
+# names start with this feed a movie, so they are drawn with the dark theme.
+MOVIE_FRAME_PREFIX = 'sst_'
+# AMS width and height (in) of the maps.
+SURFACE_SIZE = ('full', 4.75)
+POLAR_SIZE = ('intermediate', 5.0)
+DEPTH_SIZE = ('full', 5.75)
+
+
+def add_map_furniture(ax, latitudes, scale_km, scale_where, dark=False):
+    """Background, labeled graticule and scale bar of map ``ax``.
+
+    ETOPO 2022 elevation contours ($SCORE_TOPOGRAPHY), else the preliminary
+    Natural Earth background; gridlines at ``latitudes``; a ``scale_km`` scale
+    bar at axes fraction ``scale_where``. Call after setting the extent.
+    """
+    elevation = prepare_topography.map_topography(ax)
+    if dark:
+        figure_style.add_map_background(ax, elevation, land=figure_style.LAND,
+                                        coast=figure_style.COAST)
+        lines = figure_style.add_graticule(ax, latitudes=latitudes, color=figure_style.MUTED)
+        figure_style.add_scale_bar(ax, scale_km, scale_where, color=figure_style.TEXT)
+    else:
+        figure_style.add_map_background(ax, elevation)
+        lines = figure_style.add_graticule(ax, latitudes=latitudes)
+        figure_style.add_scale_bar(ax, scale_km, scale_where)
+    if not figure_style.is_polar(ax.projection):
+        # one label per line: meridians at the bottom, latitudes on the left
+        lines.top_labels = lines.right_labels = False
+    return lines
+
+
+def variable_units(rootgrp, var):
+    """Units of SOCA variable ``var`` (attribute of its ombg or ObsValue variable), typeset
+    with negative exponents; '' if unknown or dimensionless."""
+    for group in ('ombg', 'ObsValue'):
+        variables = rootgrp.groups[group].variables if group in rootgrp.groups else {}
+        units = getattr(variables[var], 'units', None) if var in variables else None
+        if units not in (None, '', '1'):
+            return figure_style.units(units)
+    return ''
+
+
+def plain_units(units):
+    """``units`` from variable_units with Unicode superscripts instead of mathtext, for captions."""
+    superscripts = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
+    return re.sub(r'\$\^\{(-?\d+)\}\$', lambda match: match.group(1).translate(superscripts),
+                  units)
+
+
+def experiment():
+    """The monitored experiment, for captions."""
+    name = os.getenv('EXPERIMENT_NAME')
+    return f'experiment {name}' if name else 'the monitored experiment'
+
+
+def arrows_text(cbar):
+    """Caption sentence on the colorbar arrows (figure_style.colorbar) that mark clipped data."""
+    return {
+        'neither': '',
+        'min': ' The arrow on the colorbar marks values below its range.',
+        'max': ' The arrow on the colorbar marks values above its range.',
+        'both': ' The arrows on the colorbar mark values beyond its range.',
+    }[cbar.extend]
+
+
+def blank_panel(ax, text):
+    """Replace map panel ``ax`` of an empty depth bin by a note ``text``."""
+    fig = ax.figure
+    spec = ax.get_subplotspec()
+    fig.delaxes(ax)
+    note = fig.add_subplot(spec)
+    note.set_axis_off()
+    note.text(0.5, 0.5, text, ha='center', va='center', transform=note.transAxes)
+    return note
 
 class SurfaceMapper(object):
     """Handles retrieval, processing, and visualization of SOCA diags.
@@ -126,8 +209,44 @@ class SurfaceMapper(object):
                 print(err)
                 raise err
 
+    def depth_caption(self, var, base_name, file_name, statistic, fixed_limit, units, cbar):
+        """Caption of the maps of the O − B mean or standard deviation (``statistic``) by depth."""
+        bounds = cbar.norm.boundaries
+        units_text = f" {plain_units(units)}" if units else ""
+        if statistic == 'mean':
+            what, how = 'Mean', 'the mean'
+            automatic = 'largest absolute location means'
+        else:
+            what, how = 'Standard deviation', 'the sample standard deviation (N − 1)'
+            automatic = 'largest location standard deviations'
+        limits = ('fixed limits' if fixed_limit
+                  else f'the 95th percentile of the {automatic} of the bins')
+        single = ('; locations with a single observation have no standard deviation and are not '
+                  'drawn' if statistic == 'std' else '')
+        return figure_style.Caption(
+            summary=(f"{what} of the observation minus background (O − B) of {var} at the "
+                     f"locations of the {base_name} observations, cycle {self.cycle_str} UTC, in "
+                     "four depth bins: 1–10 m (top left), 10–100 m (top right), 100–500 m "
+                     "(bottom left) and 500 m and deeper (bottom right)."),
+            details=(f"A location is a distinct longitude–latitude pair. Colors in "
+                     f"{len(bounds) - 1} bins from {figure_style.signed(bounds[0], '.3g')} to "
+                     f"{bounds[-1]:.3g}{units_text} ({limits}).{arrows_text(cbar)} Panels of "
+                     "depth bins without observations say so; observations shallower than 1 m "
+                     "are not shown."),
+            statistics=(f"Each dot is {how} of O − B over the observations at the location and "
+                        "in the depth bin that passed quality control (EffectiveQC0 = 0)"
+                        f"{single}. Panel titles give the largest and smallest {statistic} of "
+                        "each bin."),
+            data=f"Data: SOCA diagnostics file {file_name} of {experiment()}.",
+        )
+
     def map_soca_obs(self, soca_obs_dir='soca_diags_mapper', max_size=100):
         """ figure mapper function
+
+        Maps O − B at the observation locations of each SOCA diagnostics file:
+        files without depth get a surface map per variable (the sst_* ones are
+        dark movie frames), files with depth maps of the mean and standard
+        deviation in depth bins.
         """
         soca_obs_path = pathlib.Path(self.work_dir).parent / soca_obs_dir
         soca_diag_files = list(soca_obs_path.glob('*.nc')) + list(soca_obs_path.glob('*.nc4'))
@@ -203,6 +322,9 @@ class SurfaceMapper(object):
                 # CASE 1: NO DEPTH → SIMPLE SCATTER
                 # =========================================================
                 if not has_depth:
+                    base_name = soca_diag_file.stem
+                    # the sst_*_sfc.png maps are movie frames: dark theme
+                    dark = base_name.startswith(MOVIE_FRAME_PREFIX)
                     ## determine projection based on variable type and hemisphere 
                     if var == 'seaIceFraction':
                         ## determine hermisphere based on latitude (mean)
@@ -212,63 +334,46 @@ class SurfaceMapper(object):
                         else:
                             hemisphere = "SH"
 
-                        ## set up different projection for sea ice based on hemisphere
+                        ## polar maps use NSIDC EASE-Grid 2.0 of the hemisphere
                         if hemisphere == "NH":
-                            fig, ax = plt.subplots(
-                                1, 1,
-                                figsize=(9, 4),
-                                subplot_kw={"projection": ccrs.NorthPolarStereo()},
-                                constrained_layout=True
-                            )
+                            projection = figure_style.cartopy_projection('northern_hemisphere')
                         elif hemisphere == "SH":
-                            fig, ax = plt.subplots(
-                                1, 1,
-                                figsize=(9, 4),
-                                subplot_kw={"projection": ccrs.SouthPolarStereo()},
-                                constrained_layout=True
-                            )
+                            projection = figure_style.cartopy_projection('southern_hemisphere')
+                        size = POLAR_SIZE
                     else:
-                        fig, ax = plt.subplots(
-                            1, 1,
-                            figsize=(9, 4),
-                            subplot_kw={"projection": ccrs.PlateCarree(central_longitude=200)},
-                            constrained_layout=True
-                        )
+                        projection = MERCATOR
+                        size = SURFACE_SIZE
+                    fig = figure_style.new_figure(size[0], height=size[1], dark=dark)
+                    ax = fig.add_subplot(1, 1, 1, projection=projection)
 
                 ## plotting parameters and styling
                     markersize=2
-                    lon_grid_ints=60
-                    lat_grid_ints=30            
                     if var == 'seaIceFraction':
                         if hemisphere == "NH":
                             ax.set_extent([-180, 180, 45, 90], ccrs.PlateCarree())
+                            latitudes = (60, 75)
                         elif hemisphere == "SH":
                             ax.set_extent([-180, 180, -90, -45], ccrs.PlateCarree())
+                            latitudes = (-75, -60)
+                        add_map_furniture(ax, latitudes, 1000, (0.05, 0.05), dark)
                     else:
-                        ax.set_global()
-
-                    ax.coastlines(resolution='110m', linewidth=0.8)
-                    ax.add_feature(cfeature.LAND, facecolor='lightgray')
-                    ax.add_feature(cfeature.OCEAN, facecolor='white')
-                    gl = ax.gridlines(draw_labels=True, linewidth=0.5, color='#A2A4A3', alpha=1.0, linestyle=':', zorder=10)
-                    gl.xlocator = mticker.FixedLocator(np.arange(-180, 181, lon_grid_ints))
-                    gl.ylocator = mticker.FixedLocator(np.arange(-90+lat_grid_ints, 90, lat_grid_ints))
-                    gl.top_labels = False
-                    gl.right_labels = False
-                    gl.xlabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
-                    gl.ylabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
+                        ax.set_extent(MERCATOR_EXTENT, ccrs.PlateCarree())
+                        add_map_furniture(ax, (-60, -30, 0, 30, 60), 2000, (0.5, 0.3), dark)
 
                     if var in sfc_colorbar_limits:
                         limit = sfc_colorbar_limits[var]
+                        limit_text = 'a fixed limit'
                     else:
                         print('the var is not in the predefined colorbar limits list, using automatic limit')
                         limit = np.percentile(np.abs(ombg_arr[valid_geo]), 95)
+                        limit_text = 'the 95th percentile of |O − B|'
 
                     nlevels = 21  # odd number so 0 sits in center
                     bounds = np.linspace(-limit, limit, nlevels)
+                    cmap = figure_style.colormap(figure_style.DIVERGING)
                     norm = BoundaryNorm(
                         bounds,
-                        ncolors=cc.cm.CET_D9.N,
+                        ncolors=cmap.N,
                         clip=False
                     )
 
@@ -277,25 +382,44 @@ class SurfaceMapper(object):
                         lats[valid_geo],
                         c=ombg_arr[valid_geo],
                         s=markersize,
-                        cmap=cc.cm.CET_D9,
+                        cmap=cmap,
                         norm=norm,
                         transform=ccrs.PlateCarree()
                     )
                     ## put the max and min values in the title for quick reference (after QC filtering)
                     vmin=np.nanmin(ombg_arr[valid_geo])
                     vmax=np.nanmax(ombg_arr[valid_geo])
-                    base_name = soca_diag_file.stem
-                    ax.set_title(f"{base_name}, {self.datetime_str} (max: {vmax:.2f}, min: {vmin:.2f}), OmB")
-                    fig.colorbar(sc, ax=ax, orientation="horizontal",
-                                shrink=1.1,   # make it longer (default is 1.0)
-                                pad=0.08, fraction=0.05).set_label("Obs − Background")
+                    ax.set_title(figure_style.wrap(
+                        f"{base_name}, {self.datetime_str} (max: {vmax:.2f}, min: {vmin:.2f}), OmB",
+                        0.75 * fig.get_figwidth()))
+                    units = variable_units(rootgrp, var)
+                    cbar = figure_style.colorbar(sc, ax=ax, orientation="horizontal",
+                                shrink=0.6,
+                                pad=0.02, fraction=0.05)
+                    cbar.set_ticks(np.linspace(-limit, limit, 5))
+                    cbar.set_label(f"Obs − Background ({units})" if units else "Obs − Background")
 
                     outfile = os.path.join(
                         self.work_dir,
                         f"{base_name}_{self.datetime_str}_sfc.png"
                     )
 
-                    fig.savefig(outfile, dpi=300, bbox_inches="tight")
+                    units_text = f" {plain_units(units)}" if units else ""
+                    caption = figure_style.Caption(
+                        summary=(f"Observation minus background (O − B) of {var} at the "
+                                 f"locations of the {base_name} observations, cycle "
+                                 f"{self.cycle_str} UTC."),
+                        details=(f"Observations that passed quality control (EffectiveQC0 = 0) "
+                                 f"are colored in {nlevels - 1} bins from −{limit:.3g} to "
+                                 f"{limit:.3g}{units_text} ({limit_text})."
+                                 f"{arrows_text(cbar)}"),
+                        statistics=(f"The title gives the largest and smallest O − B of the "
+                                    f"{np.isfinite(ombg_arr[valid_geo]).sum()} "
+                                    "quality-controlled observations."),
+                        data=f"Data: SOCA diagnostics file {soca_diag_file.name} of {experiment()}.",
+                    )
+                    figure_style.save_figure(fig, outfile, caption, allow_title=True,
+                                             statistics=True)
                     plt.close(fig)
 
                     continue  # IMPORTANT: skip depth logic (things below are skipped if no depth variable)
@@ -304,27 +428,17 @@ class SurfaceMapper(object):
                 # =========================================================
                 else:
                     markersize = 15
-                    fig_mean, axes_mean = plt.subplots(
+                    # observation locations: Mercator maps, light theme (not movie frames)
+                    fig_mean = figure_style.new_figure(DEPTH_SIZE[0], height=DEPTH_SIZE[1])
+                    axes_mean = fig_mean.subplots(
                         2, 2,
-                        figsize=(11, 6),
-                        subplot_kw={"projection": ccrs.PlateCarree(central_longitude=200)}
+                        subplot_kw={"projection": MERCATOR}
                     )
-                    fig_mean.subplots_adjust(
-                        wspace=0.001,  # smaller → columns closer
-                        hspace=0.2    # larger → rows farther apart
-                    )
-                    fig_std, axes_std = plt.subplots(
+                    fig_std = figure_style.new_figure(DEPTH_SIZE[0], height=DEPTH_SIZE[1])
+                    axes_std = fig_std.subplots(
                         2, 2,
-                        figsize=(11, 6),
-                        subplot_kw={"projection": ccrs.PlateCarree(central_longitude=200)}
+                        subplot_kw={"projection": MERCATOR}
                     )
-                    fig_std.subplots_adjust(
-                        wspace=0.001,  # smaller → columns closer
-                        hspace=0.2    # larger → rows farther apart
-                    )
-
-                    fig_mean.subplots_adjust(right=0.85)
-                    fig_std.subplots_adjust(right=0.85)
 
                     axes_mean = axes_mean.flatten()
                     axes_std = axes_std.flatten()
@@ -398,51 +512,38 @@ class SurfaceMapper(object):
                         limit_std = np.percentile(np.abs(all_std_max_vals), 95)
                         
                     nlevels = 21
+                    cmap_mean = figure_style.colormap(figure_style.DIVERGING)
                     bound_mean = np.linspace(-limit_mean, limit_mean, nlevels)
                     norm_mean = BoundaryNorm(
                         bound_mean,
-                        ncolors=cc.cm.CET_D9.N,
+                        ncolors=cmap_mean.N,
                         clip=False
                     )
                     
+                    cmap_std = figure_style.colormap(figure_style.SEQUENTIAL)
                     bound_std = np.linspace(0, limit_std, nlevels)
                     norm_std = BoundaryNorm(
                         bound_std,
-                        ncolors=cc.cm.CET_D9.N,
+                        ncolors=cmap_std.N,
                         clip=False
                     )
                     ## plotting loop for each depth bin subplot
+                    maps_mean, maps_std = [], []
                     for i, ((ax_mean, ax_std), (label, agg)) in enumerate(zip(zip(axes_mean, axes_std), depth_results)):
                         if agg is None:
-                            ax_mean.set_title(f"{label} (no data)")
-                            ax_std.set_title(f"{label} (no data)")
+                            # maps mark observation locations, so a bin without any gets a note
+                            blank_panel(ax_mean, f"{label}: no data")
+                            blank_panel(ax_std, f"{label}: no data")
                             continue
 
-                        col = i % 2
-                        row = i // 2
                         # -------------------------
                         # map styling
                         # -------------------------
                         for ax in [ax_mean, ax_std]:
-                            lon_grid_ints = 60
-                            lat_grid_ints = 30
-                            ax.set_global()
-                            ax.coastlines()
-                            ax.add_feature(cfeature.LAND, facecolor='lightgray')
-                            ax.add_feature(cfeature.OCEAN, facecolor='white')
-                            gl = ax.gridlines(draw_labels=True, linewidth=0.5, color='#A2A4A3', alpha=1.0, linestyle=':', zorder=10)
-                            gl.xlocator = mticker.FixedLocator(np.arange(-180, 181, lon_grid_ints))
-                            gl.ylocator = mticker.FixedLocator(np.arange(-90+lat_grid_ints, 90, lat_grid_ints))
-                            gl.top_labels = False
-                            gl.right_labels = False
-                            # remove duplicate labels
-                            if col == 1:
-                                gl.left_labels = False      # no latitude labels on right column
-                            if row == 0:
-                                gl.bottom_labels = False    # no longitude labels on top row
-
-                            gl.xlabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
-                            gl.ylabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
+                            ax.set_extent(MERCATOR_EXTENT, ccrs.PlateCarree())
+                            add_map_furniture(ax, figure_style.GLOBAL_LATITUDES, 5000, (0.5, 0.3))
+                        maps_mean.append(ax_mean)
+                        maps_std.append(ax_std)
 
 
                         # -------------------------
@@ -452,7 +553,7 @@ class SurfaceMapper(object):
                             agg["lon"], agg["lat"],
                             c=agg["mean_ombg"],
                             s=markersize,
-                            cmap=cc.cm.CET_D9,
+                            cmap=cmap_mean,
                             norm=norm_mean,
                             transform=ccrs.PlateCarree()
                         )
@@ -470,7 +571,7 @@ class SurfaceMapper(object):
                             agg["lon"], agg["lat"],
                             c=agg["std_ombg"],
                             s=markersize,
-                            cmap="viridis",
+                            cmap=cmap_std,
                             norm=norm_std,
                             transform=ccrs.PlateCarree()
                         )
@@ -495,29 +596,44 @@ class SurfaceMapper(object):
                         plt.close(fig_std)
                         continue
 
-                    fig_mean.colorbar(sc_mean, ax=axes_mean,
+                    # the arrows of the shared colorbars mark data clipped in any panel
+                    plotted = [agg for _, agg in depth_results if agg is not None]
+                    units = variable_units(rootgrp, var)
+                    units_label = f" ({units})" if units else ""
+                    cbar_mean = figure_style.colorbar(
+                                    sc_mean, values=pd.concat([agg["mean_ombg"] for agg in plotted]),
+                                    ax=maps_mean,
                                     orientation="horizontal",
-                                    shrink=1.1,   #  make it longer (default is 1.0)
-                                    pad=0.05, fraction=0.05).set_label("Mean (Obs − Background)")
+                                    shrink=0.6,
+                                    pad=0.02, fraction=0.05)
+                    cbar_mean.set_ticks(np.linspace(-limit_mean, limit_mean, 5))
+                    cbar_mean.set_label(f"Mean (Obs − Background){units_label}")
 
-                    fig_std.colorbar(sc_std, ax=axes_std,
+                    cbar_std = figure_style.colorbar(
+                                    sc_std, values=pd.concat([agg["std_ombg"] for agg in plotted]),
+                                    ax=maps_std,
                                     orientation="horizontal",
-                                    shrink=1.1,   # make it longer (default is 1.0)
-                                    pad=0.05, fraction=0.05).set_label("Std (Obs − Background)")
+                                    shrink=0.6,
+                                    pad=0.02, fraction=0.05)
+                    cbar_std.set_ticks(np.linspace(0, limit_std, 5))
+                    cbar_std.set_label(f"Std (Obs − Background){units_label}")
 
-                    fig_mean.suptitle(f"{var}, {base_name}, {self.datetime_str}, Mean OmB")
-                    fig_std.suptitle(f"{var}, {base_name}, {self.datetime_str}, Std OmB")
+                    title_width = fig_mean.get_figwidth()
+                    fig_mean.suptitle(figure_style.wrap(
+                        f"{var}, {base_name}, {self.datetime_str}, Mean OmB", title_width))
+                    fig_std.suptitle(figure_style.wrap(
+                        f"{var}, {base_name}, {self.datetime_str}, Std OmB", title_width))
 
-
-                    fig_mean.savefig(
-                        os.path.join(self.work_dir, f"{base_name}_{self.datetime_str}_Depth_mean.png"),
-                        dpi=300, bbox_inches="tight"
-                    )
-
-                    fig_std.savefig(
-                        os.path.join(self.work_dir, f"{base_name}_{self.datetime_str}_Depth_std.png"),
-                        dpi=300, bbox_inches="tight"
-                    )
+                    for fig, cbar, statistic in ((fig_mean, cbar_mean, 'mean'),
+                                                 (fig_std, cbar_std, 'std')):
+                        figure_style.save_figure(
+                            fig,
+                            os.path.join(self.work_dir,
+                                         f"{base_name}_{self.datetime_str}_Depth_{statistic}.png"),
+                            self.depth_caption(var, base_name, soca_diag_file.name, statistic,
+                                               var in ('waterTemperature', 'salinity'),
+                                               units, cbar),
+                            allow_title=True, statistics=True)
 
                     plt.close(fig_mean)
                     plt.close(fig_std)
