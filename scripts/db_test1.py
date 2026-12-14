@@ -421,6 +421,7 @@ def put_these_sats():
     "GEOSat Follow-on": {"sat_id": 3011, "short_name": "gfo"},
     
     "Global Ocean - SST Multi-sensor":{"sat_id":9956, "short_name": "ODYSSEA"},
+    "NG-GODAS SST":{"sat_id":9957, "short_name": "NG-GODAS"},
 
     #"PlanetiQ GNOMES-": {"sat_id": 687, "short_name": "PlanetiQ GNOMES"},
     #"Aura": {"sat_id": 296, "short_name": "AURA"},
