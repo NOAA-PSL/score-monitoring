@@ -30,7 +30,7 @@ Alternatively, run `bin/export_mplstyle --dest path/to/other/repo/styles` to cop
 
 | Rule | Source |
 | --- | --- |
-| One standard sans-serif font: Helvetica or Arial, then their metric clones; CIRES's Inter or Roboto only if none is installed | AMS; CU Boulder (Helvetica Neue, Arial substitute); CIRES |
+| One standard font: Helvetica or Arial, then their metric clones (Nimbus Sans, Liberation Sans), then CU Boulder's Helvetica Neue and its secondary typeface Noto Serif; CIRES's Inter or Roboto only if none of these is installed | AMS; CU Boulder (Helvetica Neue, Arial substitute, Noto Serif secondary); CIRES |
 | 8 pt text at final size, 7 pt legends | Legible at the AMS single-column width of 3.17 in |
 | All lines at least 0.25 pt | AMS |
 | Figures drawn at journal width (width styles), no tight bounding box | AMS, AGU (submit figures at final size) |
