@@ -32,6 +32,10 @@ Options:
      standard frame rates and the first two being preferrable for
      portability.  Default name is 'movie.mpg'.
 
+The frames are scaled to 1920 pixels wide (keeping the height even) and
+encoded as yuv420p, so that browsers play the movie whatever the size of the
+image files.
+
 Once the movie is made, its caption is written next to it (the movie file
 name with the extension .txt): the timeline (number of frames, frame rate,
 duration, first and last frame), the frames in order and, if the first
@@ -45,6 +49,10 @@ import glob
 import os
 import shutil
 
+# Movie width in pixels: browsers play H.264 only up to level 5.2, about 8.9
+# million pixels per frame, while the 600 ppi map frames are up to 3900 wide.
+MOVIE_WIDTH = 1920
+
 
 def caption(files, rate, outfile):
     """Caption of the movie ``outfile`` made of the image ``files``, in order, at ``rate``
@@ -55,8 +63,8 @@ def caption(files, rate, outfile):
         f"Movie {os.path.basename(outfile)}: {frames} at {rate} frames per second, "
         f"{len(files) / rate:g} s long, from {names[0]} (first frame) to {names[-1]} "
         "(last frame).",
-        f"Each frame is one of the PNG files listed below, shown for {1 / rate:g} s in the "
-        "order listed.",
+        f"Each frame is one of the PNG files listed below, scaled to {MOVIE_WIDTH} pixels wide "
+        f"and shown for {1 / rate:g} s in the order listed.",
     ]
     first_caption = os.path.splitext(files[0])[0] + '.txt'
     if os.path.isfile(first_caption):
@@ -111,9 +119,10 @@ def main():
         shutil.copyfile(ifile, '%simg_%08d.png' % (tmp,i))
 
     # Make movie
-    print('ffmpeg -r %i -i %simg_%%08d.png -b:v 2400k %s' % (rate, tmp,  outfile))
-    status = os.system('ffmpeg -r %i -i %simg_%%08d.png -b:v 2400k %s'
-                       % (rate, tmp, outfile))
+    command = ('ffmpeg -r %i -i %simg_%%08d.png -vf scale=%i:-2 -pix_fmt yuv420p -b:v 2400k %s'
+               % (rate, tmp, MOVIE_WIDTH, outfile))
+    print(command)
+    status = os.system(command)
     # Remove temp files.
     for ifile in glob.iglob('/tmp/img_*.png'):
         os.remove(ifile)

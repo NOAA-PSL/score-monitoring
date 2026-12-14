@@ -487,7 +487,8 @@ def test_movie_caption_gives_the_timeline_and_the_first_caption(tmp_path):
     text = Path(path).read_text()
     assert text.startswith('Movie pwv.mp4: 3 frames at 2 frames per second, 1.5 s long, from '
                            'fv3pwv_20250101T00.png (first frame) to fv3pwv_20250103T00.png '
-                           '(last frame).')
+                           '(last frame).\nEach frame is one of the PNG files listed below, '
+                           'scaled to 1920 pixels wide and shown for 0.5 s in the order listed.')
     assert 'Caption of the first frame (fv3pwv_20250101T00.png):\nPrecipitable water vapor.' in text
     assert text.endswith(f'0.00 s  {frames[0]}\n0.50 s  {frames[1]}\n1.00 s  {frames[2]}\n')
 
@@ -504,7 +505,9 @@ def test_make_movie_captions_the_movie_ffmpeg_made(tmp_path, monkeypatch, status
     monkeypatch.setattr(make_movie.glob, 'iglob', lambda pattern, **kwargs: (
         iter([]) if pattern == '/tmp/img_*.png' else iglob(pattern, **kwargs)))
     make_movie.main()
-    assert commands == [f'ffmpeg -r 10 -i /tmp/img_%08d.png -b:v 2400k {movie}']
+    # movies 1920 pixels wide (even height) in yuv420p, which browsers play, at the old bitrate
+    assert commands == [f'ffmpeg -r 10 -i /tmp/img_%08d.png -vf scale=1920:-2 -pix_fmt yuv420p '
+                        f'-b:v 2400k {movie}']
     caption = tmp_path / 'pwv.txt'
     assert caption.exists() == (status == 0)
     if status == 0:

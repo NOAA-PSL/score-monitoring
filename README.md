@@ -160,7 +160,10 @@ The cylc workflow script calls other python scripts (stored in the scripts
 directory), which contain lower level calls to score-hv and to score-db. To
 make a workflow aware of these scripts, first you need to copy them into a bin/ 
 folder under a workflow directory. The "install_scripts.sh" bash tool can
-be used to safely copy these files to a specified workflow directory.
+be used to safely copy these files to a specified workflow directory. Run it 
+from the top of the repository; it also copies the matplotlib style sheets of 
+share/mplstyle into bin/style_lib/, where the map scripts (figure_style.py) 
+look for them.
 
 ```
 ./install_scripts.sh PATH-TO-WOFKLOW-DIR
