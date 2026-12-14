@@ -1,5 +1,6 @@
 """Tests for the observation usage dashboard (scripts/obs_usage_*.py)."""
 
+import argparse
 import csv
 import datetime as dt
 import gzip
@@ -13,15 +14,16 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
 
+import figure_style as fs  # noqa: E402
 import obs_usage_dashboard  # noqa: E402
 import obs_usage_record  # noqa: E402
 from obs_usage_archive import (append_record, make_record, month_path,  # noqa: E402
                                parse_workflow_id, read_month, select_latest)
-from obs_usage_figures import (Chart, FigureSizeError, FigureStyle, paginate,  # noqa: E402
-                               source_strip)
+from obs_usage_figures import (SOURCE_COLORS, Chart, FigureSizeError,  # noqa: E402
+                               FigureStyle, figure_style, paginate, source_strip)
 from obs_usage_gsinfo import GsinfoInventory, GsinfoSource  # noqa: E402
 from obs_usage_gsistat import parse_lines  # noqa: E402
-from obs_usage_status import (CONVENTIONAL, OZONE, RADIANCE,  # noqa: E402
+from obs_usage_status import (CONVENTIONAL, OZONE, RADIANCE, STATUSES,  # noqa: E402
                               CycleResult, aggregate_cycles, evaluate_cycle)
 
 STAT = '   1.000   0.1   0.2   0.3   0.4   0.5'
@@ -223,13 +225,19 @@ def test_dashboard_end_to_end(gsinfo_repo, tmp_path):
     obs_usage_dashboard.main(['--gsistat-dir', str(logs), '--start', '2015-05',
                               '--end', '2015-05', '--gsinfo', str(gsinfo_repo),
                               '--gsinfo-ref', 'HEAD', '--output-dir', str(out),
-                              '--width', '3.2', '--format', 'png', 'pdf'])
+                              '--width', '3.1667', '--format', 'png', 'pdf'])
     assert not stale.exists()
     from PIL import Image
-    for group in ('radiance', 'ozone', 'conventional'):  # AMS one-column figures
+    for group in ('radiance', 'ozone', 'conventional'):  # AMS one-column figures (19 pc)
         with Image.open(out / f'obs_usage_201505_6h_{group}.png') as image:
-            assert image.width == 3.2 * 300 and image.height <= 9 * 300
+            assert abs(image.width - 19 / 6 * 600) <= 1 and image.height <= 9 * 600
         assert (out / f'obs_usage_201505_6h_{group}.pdf').stat().st_size > 0
+    caption = (out / 'obs_usage_201505_6h_radiance.txt').read_text()
+    assert caption.startswith('Satellite radiance: GSI observation usage vs. build_gsinfo')
+    for text in ('May 2015, one column per 6-hourly cycle', 'Green: intended and assimilated.',
+                 'Gray: gsistat log missing or unreadable.', 'no statistical tests',
+                 f'Records: the GSI gsistat logs in {logs}', 'Cycles present: 2 of 124.'):
+        assert text in caption
     rows = {(row['row'], row['period']): row['status'] for row in
             csv.DictReader((out / 'obs_usage_201505_6h_status.csv').open())}
     assert rows[('amsua_n15', '2015050100')] == 'assimilated'
@@ -245,6 +253,13 @@ def test_dashboard_end_to_end(gsinfo_repo, tmp_path):
     rows = {row['row']: row['status'] for row in csv.DictReader(
         (out / 'obs_usage_201505_201505_monthly_status.csv').open())}
     assert rows['amsua_n15'] == 'partial' and rows['hirs4_n19'] == 'missing'
+    figure = out / 'obs_usage_201505_201505_monthly_radiance'
+    with Image.open(figure.with_suffix('.png')) as image:  # by default a 600 ppi PNG and a PDF
+        assert image.width == 6.5 * 600 and round(image.info['dpi'][0]) == 600
+    assert figure.with_suffix('.pdf').stat().st_size > 0
+    caption = figure.with_suffix('.txt').read_text()
+    assert 'May 2015 to May 2015, one column per month.' in caption
+    assert 'A month takes the most severe status of its cycles' in caption
 
 
 @pytest.mark.parametrize('workflow_id, expected', [
@@ -357,9 +372,10 @@ def test_figure_text_fits_the_fonts_line_height(tmp_path, monkeypatch):
     columns = [dt.datetime(2015, 5, 1, hour) for hour in (0, 6, 12, 18)]
 
     def chart(size):
-        return Chart(FigureStyle(width=3.2, size=size, dpi=100, fonts=['cmsy10', 'DejaVu Sans']),
+        return Chart(FigureStyle(width=fs.WIDTHS['ams']['single'], size=size, dpi=100,
+                                 fonts=['cmsy10', 'DejaVu Sans']),
                      {row: dict.fromkeys(columns, 'used') for row in rows}, columns, 'cycle',
-                     {'used': ('Intended and assimilated', '#009E73')},
+                     {'used': ('Intended and assimilated', '#058750')},
                      {row: row[1] for row in rows}, title='GSI observation usage',
                      subtitle='reanl', info=['May 2015', 'build_gsinfo-fix @ 888fb45'],
                      xlabel='Day of May 2015', footnote=' '.join(['A long footnote.'] * 12))
@@ -374,7 +390,7 @@ def test_figure_text_fits_the_fonts_line_height(tmp_path, monkeypatch):
             + [axes.get_tightbbox(renderer) for axes in figure.axes], key=lambda box: -box.y1)))
 
     monkeypatch.setattr(matplotlib.figure.Figure, 'savefig', save_and_measure)
-    assert len(chart(7).save(tmp_path, 'usage')) > 1
+    assert len([path for path in chart(8).save(tmp_path, 'usage') if path.suffix == '.png']) > 1
     for figure, boxes in figures:  # top to bottom
         assert figure.get_size_inches()[1] <= 9
         assert boxes[-1].y0 >= 0 and all(box.x1 <= figure.bbox.x1 for box in boxes)
@@ -388,6 +404,39 @@ def test_source_strip_labels_cover_their_own_cycles():
                                  range(7), str, lambda text, columns: f'{text}:{columns}')
     assert values == [1, 1, 2, 0, 3, 1, 0]
     assert texts == {0: 'r1:2', 2: 'r2:1', 5: 'r1:1'}
+
+
+@pytest.mark.parametrize('deficiency', [None, 'protanopia', 'deuteranopia', 'tritanopia'])
+def test_fill_colors_stay_distinct_with_color_vision_deficiencies(deficiency):
+    """Status, change and source strip fills, white included, differ by CIE76 dE >= 20."""
+    for palette in ([color for _, color in STATUSES.values()],
+                    [color for _, color in obs_usage_dashboard.CHANGES.values()],
+                    SOURCE_COLORS):
+        assert fs.min_color_difference(palette, deficiency) >= 20
+
+
+def test_width_is_an_ams_width():
+    width = obs_usage_dashboard.ams_width
+    assert width('3.1667') == width('3.17') == fs.WIDTHS['ams']['single']
+    assert width('6.5') == fs.WIDTHS['ams']['full']
+    for text in ('3.2', '7', 'wide'):
+        with pytest.raises(argparse.ArgumentTypeError):
+            width(text)
+
+
+def test_fonts_follow_the_figure_style(monkeypatch):
+    """The figure style's font order (AMS fonts first) decides; --font comes first."""
+    import matplotlib
+    import matplotlib.pyplot as plt
+    from matplotlib import font_manager
+    with matplotlib.rc_context():
+        fs.use_style()
+        order = list(plt.rcParams['font.sans-serif'])
+    installed = ('Roboto', 'Inter', 'Arial')
+    monkeypatch.setattr(font_manager.fontManager, 'ttflist',
+                        [font_manager.FontEntry(name=name) for name in installed])
+    assert figure_style().fonts == [name for name in order if name in installed]
+    assert figure_style(font='Roboto').fonts[0] == 'Roboto'
 
 
 def test_streams_are_joined_oldest_first(tmp_path):

@@ -45,17 +45,19 @@ ABSENT = 'absent'
 MISSING = 'missing'
 FAILURES = (UNEXPECTED, NOT_ASSIMILATED, NOT_STAGED, PARTIAL)
 
-# dashboard statuses, most severe first: (label, color). Black, white, gray
-# and Okabe & Ito (2008) colors; every pair keeps a CIELAB difference >= 16
-# when simulated for protan, deutan and tritan vision (Machado et al. 2009).
+# dashboard statuses, most severe first: (label, color). Categorical fills:
+# black, white, gray, Okabe & Ito (2008) vermillion and sky blue, and colorCET
+# glasbey amber (glasbey_warm) and green (glasbey_hv). Every pair differs by
+# CIE76 dE >= 24 for normal vision and simulated protanopia, deuteranopia and
+# tritanopia (Machado et al. 2009; figure_style.min_color_difference).
 STATUSES = OrderedDict([
     ('unexpected', ('Not intended, but assimilated', '#D55E00')),
     ('not_used', ('Intended, but not assimilated (no obs staged, or none used)',
                   '#000000')),
     ('partial', ('Intended, partly assimilated (an intended channel, subtype '
-                 'or outer iteration was not)', '#E69F00')),
+                 'or outer iteration was not)', '#FFB82B')),
     ('missing', ('gsistat log missing or unreadable', '#BBBBBB')),
-    ('assimilated', ('Intended and assimilated', '#009E73')),
+    ('assimilated', ('Intended and assimilated', '#058750')),
     ('monitored', ('Not intended for assimilation; staged and monitored',
                    '#56B4E9')),
     ('unused', ('Not intended and not used', '#FFFFFF')),
