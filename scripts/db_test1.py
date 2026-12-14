@@ -428,8 +428,8 @@ def put_these_sats():
     #"NIMBUS 7": {"sat_id": 16, "short_name": "nim07"}
 }
     for name, sat_dict in my_sats.items():
-        register_sat_meta(name, sat_id=sat_dict['sat_id'], long_name=name, short_name=sat_dict['short_name'])
-        #print(name, sat_dict['sat_id'], name, sat_dict['short_name'])
+        response = register_sat_meta(name, sat_id=sat_dict['sat_id'], long_name=name, short_name=sat_dict['short_name'])
+        print(f"sat_meta {sat_dict['short_name']}: {response.success} {response.message}")
 def put_these_data2():
     my_instruments = get_instrument_channels()
     my_stats = ('var',
@@ -1263,10 +1263,10 @@ def run(request='array_metric_types'):
     #                   wall_clock_start='2026-04-15 12:00:00',
     #                   wall_clock_end='2026-10-01 00:00:00',
     #                   description=None)
-    #put_these_sats()
+    put_these_sats()
     #put_these_data()
     #put_these_data2()
-    put_these_data3()
+    #put_these_data3()
     #put_whole_atm_conv_scalar_metrics()
     #put_these_conventional_data()
     #put_these_regions()
