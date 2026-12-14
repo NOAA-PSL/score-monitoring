@@ -21,10 +21,11 @@
 
 ## Fonts: one standard sans-serif font in every figure.
 # AMS lists Helvetica and Arial. CU Boulder prints in Helvetica Neue and
-# substitutes Arial. Liberation Sans and Nimbus Sans are metric clones of Arial
-# and Helvetica on Linux. CIRES uses Inter, or Roboto or Helvetica Neue.
+# substitutes Arial. Nimbus Sans and Liberation Sans are metric clones of
+# Helvetica and Arial on Linux; they stand in for the AMS fonts, so they come
+# before Helvetica Neue. CIRES uses Inter, or Roboto or Helvetica Neue.
 font.family: sans-serif
-font.sans-serif: Helvetica, Arial, Helvetica Neue, Liberation Sans, Nimbus Sans, Inter, Roboto, DejaVu Sans
+font.sans-serif: Helvetica, Arial, Nimbus Sans, Liberation Sans, Helvetica Neue, Inter, Roboto, DejaVu Sans
 mathtext.fontset: custom
 mathtext.rm: sans
 mathtext.it: sans:italic
