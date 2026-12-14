@@ -62,6 +62,30 @@ metadata in the register_metric_type() function and then comment out the
 register_experiment() and register_storage_location() functions from the main() 
 function "#register_experiment() and #register_storage_location()".
 
+### Maps and movies
+map_sfc.py (task fv3gfs_sfc_mapper) and map_soca_diags.py (task 
+soca_diags_mapper) draw their maps with scripts/figure_style.py: AMS figure 
+widths, colorCET colour maps, labeled latitude-longitude gridlines, a scale 
+bar, and a PDF and a caption (.txt) next to each PNG. The per-cycle maps that 
+feed movies (those of map_sfc.py and the sst_* surface maps of 
+map_soca_diags.py) use the dark theme. make_movie.py writes the caption of a 
+movie (its timeline, frames and the first frame's caption) next to it.
+
+The map background is surface elevation contours from ETOPO 2022. Prepare 
+them once from the global 60 arc-second ETOPO 2022 surface elevation netCDF 
+(see the download link in scripts/prepare_topography.py) and name the result 
+in the environment variable SCORE_TOPOGRAPHY of the map tasks, e.g. in the 
+.env file:
+
+```
+python scripts/prepare_topography.py ETOPO_2022_v1_60s_N90W180_surface.nc --output etopo2022_surface_0.25deg.nc
+SCORE_TOPOGRAPHY = '/path/to/etopo2022_surface_0.25deg.nc'
+```
+
+Without SCORE_TOPOGRAPHY, the maps get a preliminary Natural Earth 
+background, labeled as such in their captions. Set SCORE_FIGURE_FORMATS=png 
+to write the PNGs and captions without the PDFs.
+
 # How To Run a Workflow
 
 ## Setup
@@ -136,7 +160,10 @@ The cylc workflow script calls other python scripts (stored in the scripts
 directory), which contain lower level calls to score-hv and to score-db. To
 make a workflow aware of these scripts, first you need to copy them into a bin/ 
 folder under a workflow directory. The "install_scripts.sh" bash tool can
-be used to safely copy these files to a specified workflow directory.
+be used to safely copy these files to a specified workflow directory. Run it 
+from the top of the repository; it also copies the matplotlib style sheets of 
+share/mplstyle into bin/style_lib/, where the map scripts (figure_style.py) 
+look for them.
 
 ```
 ./install_scripts.sh PATH-TO-WOFKLOW-DIR

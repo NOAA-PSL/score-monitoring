@@ -1,0 +1,91 @@
+# ams_agu_cu_cires: matplotlib style for publication figures.
+#
+# Follows, in priority order:
+#   1. AMS journal figure requirements
+#      https://www.ametsoc.org/AMS/publications/author-information/figure-information-for-authors/
+#   2. AGU journal text and graphics requirements (Wiley)
+#      https://www.agu.org/publications/authors/journals/text-graphics-requirements
+#   3. University of Colorado Boulder brand colors and typefaces
+#      https://www.colorado.edu/imc/cu-boulder-brand/visual-identity
+#   4. CIRES style guide, https://ciresconnect.colorado.edu/cires-style-guide
+#
+# Use it in any project, combined with a width style for the final printed size:
+#   plt.style.use(["ams_agu_cu_cires", "ams_single"])     # after bin/export_mplstyle
+#   plt.style.use(["/path/to/ams_agu_cu_cires.mplstyle"])  # or by path
+# Width styles: ams_single, ams_intermediate, ams_double, ams_full, agu_single, agu_full.
+#
+# Rules a style sheet cannot enforce are listed in README.md next to this file
+# (no titles inside figures, panel labels, equal-area map projections, latitude
+# and longitude gridlines with labels, a scale bar, colorCET colour maps,
+# captions with projection and statistics, no patterned fills).
+
+## Fonts: one standard font in every figure, the first installed of the list.
+# Priority: AMS, then AGU, then CU Boulder, then CIRES. AMS lists Helvetica and
+# Arial. Nimbus Sans and Liberation Sans are metric clones of Helvetica and
+# Arial on Linux; they stand in for the AMS fonts. CU Boulder prints in
+# Helvetica Neue and substitutes Arial; its secondary typeface is Noto Serif
+# (named Noto Serif CJK JP where only the CJK set is installed). CIRES uses
+# Inter, or Roboto or Helvetica Neue. DejaVu Sans comes with matplotlib.
+font.family: sans-serif
+font.sans-serif: Helvetica, Arial, Nimbus Sans, Liberation Sans, Helvetica Neue, Noto Serif, Noto Serif CJK JP, Inter, Roboto, DejaVu Sans
+mathtext.fontset: custom
+mathtext.rm: sans
+mathtext.it: sans:italic
+mathtext.bf: sans:bold
+mathtext.cal: sans:italic
+mathtext.default: regular
+
+## Sizes at final printed size: draw figures at journal widths, never rescale.
+font.size: 8
+axes.labelsize: 8
+axes.titlesize: 8
+xtick.labelsize: 8
+ytick.labelsize: 8
+legend.fontsize: 7
+figure.titlesize: 8
+figure.figsize: 3.1667, 2.375  # AMS single column (19 picas); see the width styles
+
+## Lines: every line at least 0.25 pt (AMS).
+axes.linewidth: 0.6
+lines.linewidth: 1.0
+lines.markersize: 3
+patch.linewidth: 0.5
+grid.linewidth: 0.4
+hatch.linewidth: 0.5
+xtick.major.width: 0.6
+ytick.major.width: 0.6
+xtick.minor.width: 0.4
+ytick.minor.width: 0.4
+xtick.major.size: 3
+ytick.major.size: 3
+errorbar.capsize: 2
+
+## Colors.
+# Line colors chosen for color-vision deficiencies first (AMS, AGU), then the
+# CU Boulder palette: CU Black, CUB Sky Blue, Accessible CU Gold, CU Dark Gray,
+# CUB Dark Blue and Okabe-Ito reddish purple. Any two differ by CIE76 dE >= 20
+# for normal vision, protanopia, deuteranopia and tritanopia, and each has at
+# least 3:1 contrast on white. Each also has its own dash pattern, so series can
+# be told apart without color (AGU). CU Gold (CFB87C) fails contrast on white:
+# use it only for fills, such as confidence bands.
+axes.prop_cycle: (cycler('color', ['000000', '0970AE', '8D7334', '565A5C', '0B3858', 'CC79A7']) + cycler('linestyle', ['-', '--', '-.', ':', (0, (5, 1)), (0, (3, 1, 1, 1, 1, 1))]))
+# Perceptually uniform and colorblind-safe (no rainbow or jet, per AMS, AGU
+# and CIRES): colorCET maps (colorcet.com; Kovesi 2015). Gouldian (CET-L20) is
+# the default; use CET-CBD1 for diverging data. Import colorcet before
+# plotting so matplotlib knows the cet_ names.
+image.cmap: cet_CET_L20
+grid.color: A2A4A3  # CU Light Gray
+hatch.color: 565A5C  # CU Dark Gray; AMS discourages patterned fills
+legend.frameon: False
+
+## Layout and export.
+# Exact widths: no tight bounding box; matplotlib lays out the panels.
+figure.constrained_layout.use: True
+figure.dpi: 150
+savefig.dpi: 600  # AMS: 600-900 ppi for figures that combine raster and line art
+savefig.bbox: standard
+savefig.format: pdf  # vector output
+# Embed fonts as TrueType (Type 42) in PDF and PostScript (AMS: fonts embedded).
+pdf.fonttype: 42
+ps.fonttype: 42
+svg.fonttype: none

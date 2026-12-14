@@ -2,6 +2,14 @@
 
 """Script to download FV3 surface data from an S3 bucket, process it,
 optionally accumulate averages, and render surface radiation maps.
+
+The maps follow figure_style: AMS widths, colorCET colour maps, ETOPO 2022
+elevation contours as background (prepare_topography.py, $SCORE_TOPOGRAPHY),
+labeled gridlines, a scale bar, and a caption (.txt) and PDF next to each PNG.
+The per-cycle maps in the task work directory are movie frames, drawn with the
+dark theme; the summary maps in the share directory are light. As production
+movie maps they keep their projections (Mercator, polar Lambert azimuthal
+equal-area, Equal Earth) and extents.
 """
 
 import sys
@@ -19,7 +27,8 @@ from botocore.client import Config
 from botocore.errorfactory import ClientError
 import cartopy.crs as ccrs
 from matplotlib import pyplot as plt
-import matplotlib.ticker as mticker
+from matplotlib import patheffects
+from matplotlib.colors import ListedColormap
 from netCDF4 import Dataset
 import cftime
 import numpy as np
@@ -27,7 +36,8 @@ import xarray as xr
 from pyproj import CRS
 from pyproj import Transformer
 
-import colorcet as cc
+import figure_style
+import prepare_topography
 
 NETCDF_FILL_VALUE = 9.969209968386869e+36
 
@@ -36,15 +46,138 @@ EARTH_RADIUS = 6.37 * 10**6 # meters
 SHARE_DATA_FILE = 'fv3sfc.nc'
 APPEND_FILE_BASE = 'fv3.nc'
 
-FONTNAME = 'Noto Serif CJK JP'
-FONTSIZE = 10
-FONTCOLOR = 'black'
-
 import xarray as xr
 import numpy as np
 from pyproj import CRS, Transformer
 
 NETCDF_FILL_VALUE = 9.969209968386869e+36
+
+# The production movie maps keep their established projections.
+KEPT_PROJECTION = 'production movie map (fv3gfs_sfc_mapper)'
+# AMS width and height (in) of each kind of map; movie frames keep one size.
+MERCATOR_SIZE = ('full', 5.5)
+EQUAL_EARTH_SIZE = ('full', 4.0)  # with a colorbar below
+POLAR_SIZE = ('intermediate', 4.0)  # with a colorbar on the right
+# Graticule latitudes (evenly spaced, each labeled), scale bar length (km) and
+# scale bar place (axes fraction, over ocean) of each kind of map.
+MERCATOR_GRID = ((-60, -30, 0, 30, 60), 2000, (0.55, 0.3))
+EQUAL_EARTH_GRID = (figure_style.GLOBAL_LATITUDES, 2000, (0.6, 0.25))
+NORTH_GRID = ((60, 75), 1000, (0.05, 0.05))
+SOUTH_GRID = ((-75, -60), 1000, (0.05, 0.05))
+
+
+def colormap(name, dark=False):
+    """colorCET colormap ``name``; on dark movie frames without its darkest fifth,
+    so that the lowest values stand out from the dark background."""
+    cmap = figure_style.colormap(name)
+    if not dark:
+        return cmap
+    return ListedColormap(cmap(np.linspace(0.2, 1, 256)), name=f'cet_{name}_dark')
+
+
+def new_map(size, projection, dark=False):
+    """A map axes on a new figure of AMS ``size`` (width name, height in inches)."""
+    fig = figure_style.new_figure(size[0], height=size[1], dark=dark)
+    return fig.add_subplot(1, 1, 1, projection=projection)
+
+
+def add_map_furniture(ax, grid, dark=False):
+    """Background, labeled graticule and scale bar of a production map.
+
+    ETOPO 2022 elevation contours ($SCORE_TOPOGRAPHY), else the preliminary
+    Natural Earth background; gridlines at the latitudes of ``grid`` and its
+    scale bar, outlined in the map's background colour so that it shows on any
+    data. The map keeps its projection. Call after setting the extent.
+    """
+    latitudes, scale_km, scale_where = grid
+    figure_style.keep_projection(ax, KEPT_PROJECTION)
+    elevation = prepare_topography.map_topography(ax)
+    if dark:
+        figure_style.add_map_background(ax, elevation, land=figure_style.LAND,
+                                        coast=figure_style.COAST)
+        lines = figure_style.add_graticule(ax, latitudes=latitudes, color=figure_style.MUTED)
+    else:
+        figure_style.add_map_background(ax, elevation)
+        lines = figure_style.add_graticule(ax, latitudes=latitudes)
+    furniture = set(ax.get_children())
+    figure_style.add_scale_bar(ax, scale_km, scale_where,
+                               color=figure_style.TEXT if dark else figure_style.CU['black'])
+    for artist in set(ax.get_children()) - furniture:
+        artist.set_path_effects([patheffects.withStroke(linewidth=2.5,
+                                                        foreground=ax.get_facecolor())])
+    if not figure_style.is_polar(ax.projection):
+        # one label per line: meridians at the bottom, latitudes on the left
+        lines.top_labels = lines.right_labels = False
+    return lines
+
+
+def set_title(ax, text):
+    """Operational title of map ``ax``, wrapped to fit."""
+    ax.set_title(figure_style.wrap(text, 0.75 * ax.figure.get_figwidth()))
+
+
+def save_map(ax, path, caption, statistics=False):
+    """Check and save the figure of map ``ax`` (PNG at ``path``, PDF, caption), then close it."""
+    figure_style.save_figure(ax.figure, path, caption, allow_title=True, statistics=statistics)
+    plt.close(ax.figure)
+
+
+def experiment():
+    """The monitored experiment, for captions."""
+    name = os.getenv('EXPERIMENT_NAME')
+    return f'experiment {name}' if name else 'the monitored experiment'
+
+
+def arrows_text(cbar):
+    """Caption sentence on the colorbar arrows (figure_style.colorbar) that mark clipped data."""
+    return {
+        'neither': '',
+        'min': 'The arrow on the colorbar marks values below its range.',
+        'max': 'The arrow on the colorbar marks values above its range.',
+        'both': 'The arrows on the colorbar mark values beyond its range.',
+    }[cbar.extend]
+
+
+def sea_ice_error_text(region, time_label):
+    """Caption text on the sea ice cover error maps (map_sea_ice_hemi)."""
+    return (
+        f"Error of the {region} sea ice cover simulated by FV3, valid {time_label} UTC: FV3 "
+        "sea ice concentration minus the sea ice extent field of the passive-microwave sea ice "
+        "concentration climate data record (CDR), remapped to the model grid, where the model "
+        "exceeds the CDR by at least 0.05. FV3 land cells, cells without CDR data and cells "
+        "where both are below 0.15 (open water) are left out; cells where both exceed 0.15 "
+        "count as agreement (zero error)."
+    )
+
+
+SUPERSCRIPTS = str.maketrans('-0123456789', '⁻⁰¹²³⁴⁵⁶⁷⁸⁹')
+
+
+def watts(value):
+    """``value`` W for captions, e.g. '2.08 × 10¹² W'."""
+    mantissa, exponent = f'{value:.2e}'.split('e')
+    return f"{float(mantissa):g} × 10{str(int(exponent)).translate(SUPERSCRIPTS)} W"
+
+
+def radiation_layers(sw_max_val, luminosity_scalar, dark=False, ocean=False):
+    """Caption text on the shading of map_surface (and of view_surface over ocean and ice)."""
+    white = luminosity_scalar * sw_max_val
+    text = (
+        f"Gray shading: reflected (upward) shortwave power, from {'dark gray' if dark else 'black'} "
+        f"at 0 W to white at {watts(white)} ({100 * luminosity_scalar:.0f}% of its largest value, "
+        f"{watts(sw_max_val)}) and above. Where it is positive but at most 0.05% of the largest "
+        "value (twilight), green to yellow (colorCET L5) shows it, and where it is zero (night), "
+        "blue to magenta to yellow (colorCET L8) shows the upward longwave power, each from its "
+        "smallest to its largest value."
+    )
+    if ocean:
+        text += (
+            " Over ocean and sea ice (FV3 land mask 0 and 2), reflected shortwave power between "
+            "5% and 95% of the white level is shaded from dark blue to white (colorCET CBL3) and "
+            "from dark cyan to white (colorCET CBTL3) instead."
+        )
+    return text
+
 
 def generate_file4ncremap(inputfilename, outputfilename):
     """
@@ -426,8 +559,14 @@ class SurfaceMapper(object):
                     projection=ccrs.Mercator(central_longitude=180.,
                                                    #min_latitude=-70.,
                                                    #max_latitude=70.
-                                                   )):
+                                                   ),
+                    dark=False):
         """Render a surface radiation plot with shortwave and longwave components.
+
+        Each map gets its own figure in the figure style (MERCATOR_SIZE,
+        EQUAL_EARTH_SIZE or POLAR_SIZE), keeps its production projection and
+        extent, and has its background, labeled graticule and scale bar
+        (add_map_furniture).
 
         Args:
             lon (ndarray): Longitudes.
@@ -436,44 +575,34 @@ class SurfaceMapper(object):
             sw_max_val (float): Maximum shortwave flux value for scaling.
             sw_dark_vals (ndarray): Masked shortwave values for highlighting.
             lw_vals (ndarray): Longwave flux values.
+            dark (bool): Draw a movie frame (dark theme).
         """
         if sea_ice:
-            fig, ax_nh = plt.subplots(subplot_kw={
-                'projection': ccrs.LambertAzimuthalEqualArea(
-                    central_longitude=0., central_latitude=90.0)})
+            ax_nh = new_map(POLAR_SIZE, ccrs.LambertAzimuthalEqualArea(
+                    central_longitude=0., central_latitude=90.0), dark)
             ax_nh.set_extent([-180, 180, 50, 90], crs=ccrs.PlateCarree())    
-            fig1, ax_sh = plt.subplots(subplot_kw={
-                'projection': ccrs.LambertAzimuthalEqualArea(
-                    central_longitude=0., central_latitude=-90.0)})
+            ax_sh = new_map(POLAR_SIZE, ccrs.LambertAzimuthalEqualArea(
+                    central_longitude=0., central_latitude=-90.0), dark)
             ax_sh.set_extent([-180, 180, -90, -50], crs=ccrs.PlateCarree())
             
             ax_list = [ax_nh, ax_sh]
-            
-            lon_grid_ints = 10
-            lat_grid_ints = 5
+            grids = [NORTH_GRID, SOUTH_GRID]
         
         else:
-            ax_global = plt.axes(projection=projection)
+            mercator = isinstance(projection, ccrs.Mercator)
+            ax_global = new_map(MERCATOR_SIZE if mercator else EQUAL_EARTH_SIZE, projection, dark)
+            ax_global.set_global()
             ax_list = [ax_global]
-            
-            lon_grid_ints = 30
-            lat_grid_ints = 15
+            grids = [MERCATOR_GRID if mercator else EQUAL_EARTH_GRID]
         
-        for ax in ax_list:
-            gl = ax.gridlines(draw_labels=True, linewidth=0.5, color='#A2A4A3', alpha=1.0, linestyle=':')
-            gl.xlocator = mticker.FixedLocator(np.arange(-180, 181, lon_grid_ints))
-            gl.ylocator = mticker.FixedLocator(np.arange(-90+lat_grid_ints, 90, lat_grid_ints))
-            gl.top_labels = False
-            gl.right_labels = False
-            gl.xlabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
-            gl.ylabel_style = {'fontname': FONTNAME, 'fontsize': FONTSIZE, 'color': FONTCOLOR}
+        for ax, grid in zip(ax_list, grids):
+            add_map_furniture(ax, grid, dark)
 
             if use_albedo:
-                ax.pcolormesh(lon,
+                self.albedo_mesh = ax.pcolormesh(lon,
                               lat,
                               albedo_vals.filled(0),
-                              #cmap=cc.cm.CET_CBL3,
-                              cmap=cc.cm.CET_L1,
+                              cmap=colormap('CET_L1', dark),
                               vmin=0,
                               vmax=0.9,
                               shading='nearest',
@@ -488,8 +617,7 @@ class SurfaceMapper(object):
                 ax.pcolormesh(lon,
                               lat,
                               sw_vals,
-                              #cmap=cc.cm.CET_CBL3,
-                              cmap=cc.cm.CET_L1,
+                              cmap=colormap('CET_L1', dark),
                               vmin=0,
                               vmax=self.luminosity_scalar*sw_max_val,
                               shading='nearest',
@@ -502,7 +630,7 @@ class SurfaceMapper(object):
                 ax.pcolormesh(lon,
                               lat,
                               sw_dark_vals,
-                              cmap=cc.cm.CET_L5,
+                              cmap=colormap('CET_L5', dark),
                               #vmin=0,
                               #vmax=0.003333*sw_max_val,
                               shading='nearest',
@@ -514,7 +642,7 @@ class SurfaceMapper(object):
                 ax.pcolormesh(lon,
                               lat,
                               np.ma.masked_where(sw_vals > 0, lw_vals),
-                              cmap=cc.cm.CET_L8,
+                              cmap=colormap('CET_L8', dark),
                               shading='nearest',
                               rasterized=True,
                               #alpha=0.667,
@@ -534,8 +662,10 @@ class SurfaceMapper(object):
                                                               
     def view_surface(self):
         """Generate and save plots for each processed NetCDF file.
+
+        The maps fv3sfc_{time}.png are movie frames (dark theme).
         """
-        for file_path in self.rgr_file_path:
+        for file_path_idx, file_path in enumerate(self.rgr_file_path):
             rootgrp = Dataset(file_path)
             time = rootgrp.variables['time']
             time_dt = cftime.num2date(time[0],
@@ -563,7 +693,7 @@ class SurfaceMapper(object):
             np.ma.masked_where(sw_dark_vals == 0, sw_dark_vals, copy=False)
         
             self.pressfc_data = rootgrp.variables[self.pressfc_var][0,:,:]
-            ax = self.map_surface(lon, lat, sw_vals, sw_max_val, sw_dark_vals, lw_vals)
+            ax = self.map_surface(lon, lat, sw_vals, sw_max_val, sw_dark_vals, lw_vals, dark=True)
             
             sw_vals_sea = np.ma.masked_where(land_mask != 0, sw_vals)
             np.ma.masked_where(sw_vals_sea < 0.05 * self.luminosity_scalar * sw_max_val,
@@ -574,7 +704,7 @@ class SurfaceMapper(object):
             ax.pcolormesh(lon,
                           lat,
                           sw_vals_sea,
-                          cmap=cc.cm.CET_CBL3,
+                          cmap=colormap('CET_CBL3', dark=True),
                           vmin=0.05*self.luminosity_scalar*sw_max_val,
                           vmax=0.95*self.luminosity_scalar*sw_max_val,
                           shading='nearest',
@@ -610,7 +740,7 @@ class SurfaceMapper(object):
             ax.pcolormesh(lon,
                           lat,
                           sw_vals_ice,
-                          cmap=cc.cm.CET_CBTL3,
+                          cmap=colormap('CET_CBTL3', dark=True),
                           vmin=0.05*self.luminosity_scalar*sw_max_val,
                           vmax=0.95*self.luminosity_scalar*sw_max_val,
                           shading='nearest',
@@ -620,10 +750,17 @@ class SurfaceMapper(object):
                           transform=ccrs.PlateCarree()
             )
             
-            plt.title(time_label, fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.work_dir, f'fv3sfc_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+            set_title(ax, time_label)
+            caption = figure_style.Caption(
+                summary=(f"Upward shortwave and longwave radiation at the surface simulated by "
+                         f"FV3, valid {time_label} UTC, as power per grid cell (flux times "
+                         "cell area, in W)."),
+                details=radiation_layers(sw_max_val, self.luminosity_scalar, dark=True,
+                                         ocean=True),
+                data=(f"Data: FV3 output file "
+                      f"{os.path.basename(self.dest_file_path[file_path_idx])} of {experiment()}."),
+            )
+            save_map(ax, os.path.join(self.work_dir, f'fv3sfc_{time_str}.png'), caption)
         
             rootgrp.close()
             
@@ -650,15 +787,33 @@ class SurfaceMapper(object):
                                               sw_ave_vals)
         np.ma.masked_where(sw_ave_dark_vals == 0, sw_ave_dark_vals, copy=False)
     
-        self.map_surface(lon, lat, sw_ave_vals, sw_ave_max_val, sw_ave_dark_vals, lw_ave_vals)
+        ax = self.map_surface(lon, lat, sw_ave_vals, sw_ave_max_val, sw_ave_dark_vals, lw_ave_vals)
         
-        plt.title(f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}',
-                  fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-        plt.savefig(os.path.join(self.share_dir, f'fv3sfc.png'),
-                    dpi=300)
-        plt.close()
+        set_title(ax, f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}')
+        save_map(ax, os.path.join(self.share_dir, f'fv3sfc.png'),
+                 self.accumulated_caption('at the surface', sw_ave_max_val))
     
         rootgrp.close()
+
+    def accumulated_caption(self, level, sw_max_val):
+        """Caption of the maps of the radiation summed since the initial cycle."""
+        return figure_style.Caption(
+            summary=(f"Upward shortwave and longwave radiation {level} simulated by FV3: "
+                     "time-averaged fluxes summed over the output files of the cycles from "
+                     f"{self.initial_cycle_point_str} to {self.cycle_str} UTC, as power per "
+                     "grid cell (flux times cell area, in W)."),
+            details=radiation_layers(sw_max_val, self.luminosity_scalar),
+            data=f"Data: FV3 output of {experiment()}, summed in {SHARE_DATA_FILE}.",
+        )
+
+    def albedo_text(self, dark=False):
+        """Caption text on the surface albedo shading under the maps of map_pwv and map_sea_ice."""
+        return (
+            "Gray shading: surface albedo, the upward over the downward shortwave flux at the "
+            "surface (time-averaged fluxes summed over the output files of the cycles from "
+            f"{self.initial_cycle_point_str} to {self.cycle_str} UTC), from "
+            f"{'dark gray' if dark else 'black'} at 0 to white at 0.9 and above."
+        )
     
     def view_toa_ave(self, clearsky=False, return_ax=False, sea_ice=False,
                      projection=ccrs.Mercator(central_longitude=180.)):
@@ -698,15 +853,16 @@ class SurfaceMapper(object):
         if return_ax:
             return ax
         else:
-            plt.title(f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}',
-                  fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.share_dir, figname),
-                        dpi=300)
-            plt.close()
+            set_title(ax, f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}')
+            level = ('at the top of the atmosphere under clear skies' if clearsky
+                     else 'at the top of the atmosphere')
+            save_map(ax, os.path.join(self.share_dir, figname),
+                     self.accumulated_caption(level, sw_ave_max_val))
             
     def view_sfc_albedo(self, return_ax=False, sea_ice=False,
-                     projection=ccrs.Mercator(central_longitude=180.)):
-        """Generate and save a plot of the accumulated average TOA radiation.
+                     projection=ccrs.Mercator(central_longitude=180.), dark=False):
+        """Generate and save a plot of the accumulated surface albedo (fv3sfc_albedo.png),
+        or return its map(s) as the base of other maps (``return_ax``; ``dark`` for movie frames).
         """
         rootgrp = Dataset(os.path.join(self.share_dir, SHARE_DATA_FILE))
         
@@ -716,23 +872,31 @@ class SurfaceMapper(object):
     
         ax = self.map_surface(lon, lat, None, None, None, None, sea_ice=sea_ice,
                               use_albedo=True, albedo_vals=albedo_vals,
-                              projection=projection, surface_contours=False)
+                              projection=projection, surface_contours=False, dark=dark)
         
         rootgrp.close()
             
         if return_ax:
             return ax
         else:
-            plt.title(f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}',
-                  fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.share_dir, f'fv3sfc_albedo.png'),
-                        dpi=300)
-            plt.close()
+            figure_style.colorbar(self.albedo_mesh, ax=ax, orientation='horizontal',
+                                  shrink=0.6).set_label('surface albedo')
+            set_title(ax, f'start: {self.initial_cycle_point_str}; end: {self.cycle_str}')
+            caption = figure_style.Caption(
+                summary=("Surface albedo simulated by FV3: the upward over the downward "
+                         "shortwave flux at the surface, time-averaged fluxes summed over the "
+                         f"output files of the cycles from {self.initial_cycle_point_str} to "
+                         f"{self.cycle_str} UTC."),
+                details="Cells without downward shortwave flux are shown as 0.",
+                data=f"Data: FV3 output of {experiment()}, summed in {SHARE_DATA_FILE}.",
+            )
+            save_map(ax, os.path.join(self.share_dir, f'fv3sfc_albedo.png'), caption)
         
     def map_pwv(self):
+        """Map precipitable water vapor (fv3pwv_{time}.png) and surface latent heat flux
+        (fv3slhf_{time}.png) over the surface albedo; movie frames (dark theme).
         """
-        """
-        for file_path in self.rgr_file_path:
+        for file_path_idx, file_path in enumerate(self.rgr_file_path):
             rootgrp = Dataset(file_path)
             time = rootgrp.variables['time']
             time_dt = cftime.num2date(time[0],
@@ -740,6 +904,9 @@ class SurfaceMapper(object):
                                         calendar=time.calendar)
             time_str = time_dt.strftime("%Y%m%dT%H")
             time_label = time_dt.strftime("%Y-%m-%d %H:%M:%S")
+            data = (f"Data: FV3 output file "
+                    f"{os.path.basename(self.dest_file_path[file_path_idx])} of {experiment()}; "
+                    f"albedo from {SHARE_DATA_FILE}.")
             
             lon = rootgrp.variables[self.lon_var][:]
             lat = rootgrp.variables[self.lat_var][:]
@@ -760,7 +927,8 @@ class SurfaceMapper(object):
             ax = self.view_sfc_albedo(return_ax=True,
                                    projection=
                                       ccrs.EqualEarth(
-                                          central_longitude=180.0, globe=None))
+                                          central_longitude=180.0, globe=None),
+                                   dark=True)
             
             pwv = rootgrp.variables[self.pwv_var][0,:,:]
             lhtfl = rootgrp.variables[self.lhtfl_var][0,:,:]
@@ -772,7 +940,7 @@ class SurfaceMapper(object):
                 lon,
                 lat,
                 pwv,
-                cmap=cc.cm.CET_R3,
+                cmap=colormap(figure_style.SEQUENTIAL, dark=True),
                 vmin=15,
                 vmax=60,
                 shading='nearest',
@@ -782,36 +950,38 @@ class SurfaceMapper(object):
                 transform=ccrs.PlateCarree()
             )
 
-            # Add colorbar
-            fig = ax.get_figure()
-            plt.rcParams['font.family'] = FONTNAME
-            cbar = fig.colorbar(
+            # Add colorbar (arrows mark values beyond its range)
+            cbar = figure_style.colorbar(
                 pcm,
                 ax=ax,
                 orientation='horizontal',
                 #pad=0.02,
-                #shrink=0.85
+                shrink=0.6
             )
-            cbar.set_label('precipitable water vapor (mm)', fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+            cbar.set_label('precipitable water vapor (mm)')
             cbar.set_ticks(np.arange(15, 61, 5))
-            cbar.ax.tick_params(labelsize=FONTSIZE, labelfontfamily=FONTNAME, color=FONTCOLOR)
             
-            plt.title(time_label, fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.work_dir, f'fv3pwv_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+            set_title(ax, time_label)
+            caption = figure_style.Caption(
+                summary=(f"Precipitable water vapor simulated by FV3, valid {time_label} UTC, "
+                         "where it is at least 15 mm."),
+                details=f"{self.albedo_text(dark=True)} {arrows_text(cbar)}",
+                data=data,
+            )
+            save_map(ax, os.path.join(self.work_dir, f'fv3pwv_{time_str}.png'), caption)
             
             # Plot latent heat flux
             ax = self.view_sfc_albedo(return_ax=True,
                                    projection=
                                       ccrs.EqualEarth(
-                                          central_longitude=180.0, globe=None))
+                                          central_longitude=180.0, globe=None),
+                                   dark=True)
             
             pcm = ax.pcolormesh(
                 lon,
                 lat,
                 lhtfl,
-                cmap=cc.cm.CET_CBTL1_r,
+                cmap=colormap('CET_CBTL1', dark=True),
                 vmin=50,
                 vmax=300,
                 shading='nearest',
@@ -821,35 +991,38 @@ class SurfaceMapper(object):
                 transform=ccrs.PlateCarree()
             )
 
-            # Add colorbar
-            fig = ax.get_figure()
-            plt.rcParams['font.family'] = FONTNAME
-            cbar = fig.colorbar(
+            # Add colorbar (arrows mark values beyond its range)
+            cbar = figure_style.colorbar(
                 pcm,
                 ax=ax,
                 orientation='horizontal',
                 #pad=0.02,
-                #shrink=0.85
+                shrink=0.6
             )
-            cbar.set_label('surface latent heat flux (W/m^2)', fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+            cbar.set_label(f"surface latent heat flux ({figure_style.units('W/m^2')})")
             cbar.set_ticks(np.arange(50, 301, 50))
-            cbar.ax.tick_params(labelsize=FONTSIZE, labelfontfamily=FONTNAME, color=FONTCOLOR)
             
-            plt.title(time_label, fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.work_dir, f'fv3slhf_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+            set_title(ax, time_label)
+            caption = figure_style.Caption(
+                summary=("Surface latent heat flux simulated by FV3 (time-averaged output), "
+                         f"valid {time_label} UTC, where it is at least 45 W m⁻²."),
+                details=f"{self.albedo_text(dark=True)} {arrows_text(cbar)}",
+                data=data,
+            )
+            save_map(ax, os.path.join(self.work_dir, f'fv3slhf_{time_str}.png'), caption)
         
             rootgrp.close()
 
     def map_soca_obs(self, soca_obs_dir='store_data_soca_obsfit', max_size=100):
-        """
+        """Map the relative error of the background at the SOCA ocean observations over the
+        clear-sky TOA radiation map (gdas_analysis_ocean_diags.png, light theme).
         """
         soca_obs_path = pathlib.Path(self.work_dir).parent / soca_obs_dir
         soca_diag_files = list(soca_obs_path.glob('*.nc')) + list(soca_obs_path.glob('*.nc4'))
         
         ax = self.view_toa_ave(clearsky=True, return_ax=True)
         soca_obs_exist = False
+        plotted_errs = []
         for soca_diag_file in soca_diag_files:
             rootgrp = Dataset(soca_diag_file)
             meta_grp = rootgrp.groups['MetaData']
@@ -870,32 +1043,57 @@ class SurfaceMapper(object):
                     
                 relative_errs = (-1 * ombg[:]) / obsvals
                 
-                sc = ax.scatter(x=lons, y=lats, c=relative_errs, edgecolors=FONTCOLOR,
+                sc = ax.scatter(x=lons, y=lats, c=relative_errs, edgecolors=figure_style.CU['black'],
                                label=var, vmin=-0.025, vmax=0.025,
                                s=np.clip(max_size / (depths + 0.01), 5, max_size),
                                alpha=0.9,
                                transform=ccrs.PlateCarree(),
                                zorder=1.1,
-                               cmap=cc.cm.CET_D9)
+                               cmap=figure_style.colormap(figure_style.DIVERGING))
+                plotted_errs.append(np.ma.ravel(relative_errs))
                 soca_obs_exist = True
 
             rootgrp.close()
         
         if soca_obs_exist:
-            ax.legend(loc='lower left')
-            cbar = plt.colorbar(sc, ax=ax, orientation='vertical')
-            cbar.ax.tick_params(labelsize=FONTSIZE, labelcolor=FONTCOLOR)
-            for label in cbar.ax.get_yticklabels():
-                label.set_fontname(FONTNAME)
-            cbar.set_label('relative error', fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.title(self.cycle_str, fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-            plt.savefig(os.path.join(self.work_dir, f'gdas_analysis_ocean_diags.png'),
-                    dpi=300)
+            ax.legend(loc='lower left', frameon=True)  # framed, to stay legible over the data
+            cbar = figure_style.colorbar(sc, values=np.ma.concatenate(plotted_errs), ax=ax,
+                                         orientation='vertical', shrink=0.7)
+            cbar.set_label('relative error')
+            set_title(ax, self.cycle_str)
+            caption = figure_style.Caption(
+                summary=("Relative error of the background at the ocean observations of the "
+                         f"GDAS ocean analysis (SOCA), cycle {self.cycle_str} UTC: background "
+                         "minus observation, divided by the observation (water temperature in "
+                         "K)."),
+                details=("Marker area falls with observation depth (100/(depth + 0.01) square "
+                         "points, between 5 and 100); the legend names the observed variables. "
+                         "Behind them is the clear-sky top-of-atmosphere radiation of "
+                         f"fv3toa_cs.png (see its caption). {arrows_text(cbar)}"),
+                data=f"Data: SOCA diagnostics files in {soca_obs_dir} of {experiment()}.",
+            )
+            save_map(ax, os.path.join(self.work_dir, f'gdas_analysis_ocean_diags.png'), caption)
 
-        plt.close()
+        plt.close(ax.figure)
+        
+    def sea_ice_caption(self, summary, file_path_idx, hemisphere, reference=False):
+        """Caption of the sea ice maps of map_sea_ice (movie frames)."""
+        data = (f"Data: FV3 output file {os.path.basename(self.dest_file_path[file_path_idx])} "
+                f"of {experiment()}")
+        details = self.albedo_text(dark=True)
+        if reference:
+            ref_file_path = self.ref_file_path_nh if hemisphere == 'nh' else self.ref_file_path_sh
+            data += f"; CDR file {os.path.basename(ref_file_path)}"
+            details = (
+                "The CDR extent field is 1 where the CDR concentration minus twice its standard "
+                "deviation exceeds 0.15, 0 where the concentration plus twice its standard "
+                f"deviation is below 0.15, and the concentration otherwise. {details}"
+            )
+        return figure_style.Caption(summary=summary, details=details, data=data + ".")
         
     def map_sea_ice(self):
-        """
+        """Map the sea ice of each hemisphere: error against the passive-microwave
+        CDR, model concentration, CDR extent and model thickness (movie frames, dark theme).
         """       
         if self.do_nh_sea_ice:
             rootgrp_ref_nh = Dataset(self.ref_rgr_file_path_nh)
@@ -924,30 +1122,28 @@ class SurfaceMapper(object):
             sic_model = np.ma.masked_where(rootgrp.variables[self.land_mask][0,:,:] == 1,
                                            rootgrp.variables[self.icec][0,:,:])
                                                        
-            ax_list = self.view_sfc_albedo(return_ax=True, sea_ice=True)
-            ax_list_model = self.view_sfc_albedo(return_ax=True, sea_ice=True)
-            ax_list_cdr = self.view_sfc_albedo(return_ax=True, sea_ice=True)
+            ax_list = self.view_sfc_albedo(return_ax=True, sea_ice=True, dark=True)
+            ax_list_model = self.view_sfc_albedo(return_ax=True, sea_ice=True, dark=True)
+            ax_list_cdr = self.view_sfc_albedo(return_ax=True, sea_ice=True, dark=True)
             
-            ax_list_sea_ice_tk = self.view_sfc_albedo(return_ax=True, sea_ice=True)
+            ax_list_sea_ice_tk = self.view_sfc_albedo(return_ax=True, sea_ice=True, dark=True)
 
-            plt.sca(ax_list[0])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_nh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_nh)
                 pmesh_nh = self.map_sea_ice_hemi(ax_list[0], lon, lat,
                                       ref_sic_cdr_nh,
                                       sic_model,
                                       )
-                plt.title(f'Arctic sea ice cover fractional error ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list[0], f'Arctic sea ice cover fractional error ({time_label})')
                 #rootgrp_ref_nh.close()
             
-                plt.savefig(os.path.join(self.work_dir, f'fv3nhsic_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+                save_map(ax_list[0], os.path.join(self.work_dir, f'fv3nhsic_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"{sea_ice_error_text('Arctic', time_label)} "
+                             f"{arrows_text(pmesh_nh.colorbar)}",
+                             file_path_idx, 'nh', reference=True))
+            plt.close(ax_list[0].figure)
                 
-            plt.sca(ax_list[1])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_sh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_sh)
                 
@@ -955,17 +1151,17 @@ class SurfaceMapper(object):
                                       ref_sic_cdr_sh,
                                       sic_model,
                                       )
-                plt.title(f'Antarctic sea ice cover fractional error ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list[1], f'Antarctic sea ice cover fractional error ({time_label})')
                 #rootgrp_ref_sh.close()    
         
-                plt.savefig(os.path.join(self.work_dir, f'fv3shsic_{time_str}.png'),
-                            dpi=300)
-            plt.close()
+                save_map(ax_list[1], os.path.join(self.work_dir, f'fv3shsic_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"{sea_ice_error_text('Antarctic', time_label)} "
+                             f"{arrows_text(pmesh_sh.colorbar)}",
+                             file_path_idx, 'sh', reference=True))
+            plt.close(ax_list[1].figure)
             #rootgrp.close()
 
-            plt.sca(ax_list_model[0])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_nh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_nh)
                 pmesh_nh = self.map_sea_ice_hemi(ax_list_model[0], lon, lat,
@@ -974,16 +1170,17 @@ class SurfaceMapper(object):
                                       model_only=True,
                                       cdr_only=False
                                       )
-                plt.title(f'Model Arctic SIC ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list_model[0], f'Model Arctic SIC ({time_label})')
                 #rootgrp_ref_nh.close()
 
-                plt.savefig(os.path.join(self.work_dir, f'modelfv3nhsic_{time_str}.png'),
-                            dpi=300)
-            plt.close()
+                save_map(ax_list_model[0],
+                         os.path.join(self.work_dir, f'modelfv3nhsic_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"Arctic sea ice concentration simulated by FV3, valid {time_label} "
+                             "UTC, where nonzero; land cells are left out. "
+                             f"{arrows_text(pmesh_nh.colorbar)}", file_path_idx, 'nh'))
+            plt.close(ax_list_model[0].figure)
 
-            plt.sca(ax_list_model[1])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_sh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_sh)
 
@@ -993,16 +1190,17 @@ class SurfaceMapper(object):
                                       model_only=True,
                                       cdr_only=False
                                       )
-                plt.title(f'Model Antarctic SIC ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list_model[1], f'Model Antarctic SIC ({time_label})')
                 #rootgrp_ref_sh.close()
 
-                plt.savefig(os.path.join(self.work_dir, f'modelfv3shsic_{time_str}.png'),
-                            dpi=300)
-            plt.close()
+                save_map(ax_list_model[1],
+                         os.path.join(self.work_dir, f'modelfv3shsic_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"Antarctic sea ice concentration simulated by FV3, valid "
+                             f"{time_label} UTC, where nonzero; land cells are left out. "
+                             f"{arrows_text(pmesh_sh.colorbar)}", file_path_idx, 'sh'))
+            plt.close(ax_list_model[1].figure)
 
-            plt.sca(ax_list_cdr[0])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_nh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_nh)
                 pmesh_nh = self.map_sea_ice_hemi(ax_list_cdr[0], lon, lat,
@@ -1011,16 +1209,18 @@ class SurfaceMapper(object):
                                       model_only=False,
                                       cdr_only=True
                                       )
-                plt.title(f'PM Arctic SIE ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list_cdr[0], f'PM Arctic SIE ({time_label})')
                 #rootgrp_ref_nh.close()
 
-                plt.savefig(os.path.join(self.work_dir, f'pmnhsie_{time_str}.png'),
-                            dpi=300)
-            plt.close()
+                save_map(ax_list_cdr[0], os.path.join(self.work_dir, f'pmnhsie_{time_str}.png'),
+                         self.sea_ice_caption(
+                             "Arctic sea ice extent field of the passive-microwave sea ice "
+                             "concentration climate data record (CDR) for the FV3 output valid "
+                             f"{time_label} UTC, remapped to the model grid, where nonzero. "
+                             f"{arrows_text(pmesh_nh.colorbar)}", file_path_idx, 'nh',
+                             reference=True))
+            plt.close(ax_list_cdr[0].figure)
 
-            plt.sca(ax_list_cdr[1])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_sh_sea_ice:
                 assert np.allclose(gridcell_areas, ref_gridcell_areas_sh)
 
@@ -1030,44 +1230,52 @@ class SurfaceMapper(object):
                                       model_only=False,
                                       cdr_only=True
                                       )
-                plt.title(f'PM Antarctic SIE ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
+                set_title(ax_list_cdr[1], f'PM Antarctic SIE ({time_label})')
                 #rootgrp_ref_sh.close()
 
-                plt.savefig(os.path.join(self.work_dir, f'pmshsie_{time_str}.png'),
-                            dpi=300)
-            plt.close()
+                save_map(ax_list_cdr[1], os.path.join(self.work_dir, f'pmshsie_{time_str}.png'),
+                         self.sea_ice_caption(
+                             "Antarctic sea ice extent field of the passive-microwave sea ice "
+                             "concentration climate data record (CDR) for the FV3 output valid "
+                             f"{time_label} UTC, remapped to the model grid, where nonzero. "
+                             f"{arrows_text(pmesh_sh.colorbar)}", file_path_idx, 'sh',
+                             reference=True))
+            plt.close(ax_list_cdr[1].figure)
             
-            plt.sca(ax_list_sea_ice_tk[0])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_nh_sea_ice:
                 pmesh_nh = self.map_sea_ice_hemi_tk(ax_list_sea_ice_tk[0], lon, lat,
                                                     rootgrp.variables[self.icetk][0,:,:])
                                                     
-                plt.title(f'Model Arctic sea ice thickness ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-                plt.savefig(os.path.join(self.work_dir, f'fv3nhsitk_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+                set_title(ax_list_sea_ice_tk[0], f'Model Arctic sea ice thickness ({time_label})')
+                save_map(ax_list_sea_ice_tk[0],
+                         os.path.join(self.work_dir, f'fv3nhsitk_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"Arctic sea ice thickness simulated by FV3, valid {time_label} UTC, "
+                             f"where nonzero. {arrows_text(pmesh_nh.colorbar)}",
+                             file_path_idx, 'nh'))
+            plt.close(ax_list_sea_ice_tk[0].figure)
 
-            plt.sca(ax_list_sea_ice_tk[1])
-            plt.rcParams['font.family'] = FONTNAME
             if self.do_sh_sea_ice:
                 pmesh_sh = self.map_sea_ice_hemi_tk(ax_list_sea_ice_tk[1], lon, lat,
                                                     rootgrp.variables[self.icetk][0,:,:])
                                                     
-                plt.title(f'Model Antarctic sea ice thickness ({time_label})',
-                          fontsize=FONTSIZE, fontname=FONTNAME, color=FONTCOLOR)
-                plt.savefig(os.path.join(self.work_dir, f'fv3shsitk_{time_str}.png'),
-                        dpi=300)
-            plt.close()
+                set_title(ax_list_sea_ice_tk[1],
+                          f'Model Antarctic sea ice thickness ({time_label})')
+                save_map(ax_list_sea_ice_tk[1],
+                         os.path.join(self.work_dir, f'fv3shsitk_{time_str}.png'),
+                         self.sea_ice_caption(
+                             f"Antarctic sea ice thickness simulated by FV3, valid {time_label} "
+                             f"UTC, where nonzero. {arrows_text(pmesh_sh.colorbar)}",
+                             file_path_idx, 'sh'))
+            plt.close(ax_list_sea_ice_tk[1].figure)
             
     def map_sea_ice_hemi_tk(self, ax, lon, lat, icetk):
+        """Plot the sea ice thickness where nonzero, with its colorbar."""
         pmesh = ax.pcolormesh(
             lon,
             lat,
             np.ma.masked_where(icetk == 0, icetk),
-            cmap=cc.cm.CET_L7,
+            cmap=colormap('CET_L7', figure_style.is_dark(ax.figure)),
             vmin=0,
             vmax=5.,
             shading='nearest',
@@ -1078,19 +1286,19 @@ class SurfaceMapper(object):
             transform=ccrs.PlateCarree()
         )
         
-        cbar = plt.colorbar(pmesh, ax=ax)
+        cbar = figure_style.colorbar(pmesh, ax=ax, shrink=0.85)
         cbar.set_ticks(np.arange(0, 5.25, 0.5))
-        cbar.ax.tick_params(labelsize=FONTSIZE, labelcolor=FONTCOLOR)
-        cbar.set_label('Sea ice thickness (m)', fontsize=FONTSIZE,
-                       fontname=FONTNAME, color=FONTCOLOR)
+        cbar.set_label('Sea ice thickness (m)')
                        
         return pmesh
     
     def map_sea_ice_hemi(self, ax, lon, lat, sic_cdr_hemi, sic_model, model_only=False, cdr_only=False):
         """
         Compare modeled and observed sea ice concentration (SIC) over a hemisphere.
-        Masks open water, normalizes binary ice regions, and plots the difference field.
+        Masks open water, normalizes binary ice regions, and plots the difference field
+        (diverging colors centered on zero), or the model or CDR field alone.
         """
+        dark = figure_style.is_dark(ax.figure)
         
         # 1. Mask where both SIC_model and SIC_CDR < 0.15 (open water)
         mask_both_zero = (np.ma.filled(sic_model, 1) < 0.15) & (np.ma.filled(sic_cdr_hemi, 1) < 0.15)
@@ -1123,7 +1331,7 @@ class SurfaceMapper(object):
                 lon,
                 lat,
                 np.ma.masked_where(hemi_sie_diff < 0.05, hemi_sie_diff),
-                cmap=cc.cm.CET_D1A,
+                cmap=figure_style.colormap(figure_style.DIVERGING),
                 vmin=-0.5,
                 vmax=0.5,
                 shading='nearest',
@@ -1135,11 +1343,9 @@ class SurfaceMapper(object):
             )
 
             # 6. Colorbar
-            cbar = plt.colorbar(pmesh, ax=ax)
+            cbar = figure_style.colorbar(pmesh, ax=ax, shrink=0.85)
             cbar.set_ticks(np.arange(-0.5, 0.51, 0.1))
-            cbar.ax.tick_params(labelsize=FONTSIZE, labelcolor=FONTCOLOR)
-            cbar.set_label('Fractional error', fontsize=FONTSIZE,
-                           fontname=FONTNAME, color=FONTCOLOR)
+            cbar.set_label('Fractional error')
         else:
             if model_only:
                 to_plot = sic_model
@@ -1150,7 +1356,7 @@ class SurfaceMapper(object):
                 lon,
                 lat,
                 np.ma.masked_where(to_plot == 0, to_plot),
-                cmap=cc.cm.CET_CBTL3,
+                cmap=colormap('CET_CBTL3', dark),
                 vmin=0.,
                 vmax=1.,
                 shading='nearest',
@@ -1162,11 +1368,9 @@ class SurfaceMapper(object):
             )
 
             # 6. Colorbar
-            cbar = plt.colorbar(pmesh, ax=ax)
+            cbar = figure_style.colorbar(pmesh, ax=ax, shrink=0.85)
             cbar.set_ticks(np.arange(0, 1.1, 0.1))
-            cbar.ax.tick_params(labelsize=FONTSIZE, labelcolor=FONTCOLOR)
-            cbar.set_label('Sea ice fraction', fontsize=FONTSIZE,
-                           fontname=FONTNAME, color=FONTCOLOR)
+            cbar.set_label('Sea ice fraction')
 
         return pmesh
                 
