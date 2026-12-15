@@ -105,7 +105,9 @@ python scripts/obs_usage_dashboard.py --gsistat-dir /path/to/gsistats \
   those iterations); its levels are not checked individually.
 * Rows never intended and never used are hidden unless `--show-inactive`.
 * Outputs per page: the figures `*_radiance.png`, `*_ozone.png` and
-  `*_conventional.png` (`*_conventional_p1.png`, `_p2`, ... when split), a
+  `*_conventional.png` (`*_conventional_p1.png`, `_p2`, ... when split), each
+  with a caption (`*.txt`) next to it (and a vector PDF, `*.pdf`, with
+  `--format png pdf`), a
   `*_status.csv` (status per row and column, with failing-cycle counts), an
   `*_evidence.csv` (per-cycle reasons and the gsistat file used) and a
   `*_summary.json` (provenance, counts and the figures written).
@@ -113,17 +115,24 @@ python scripts/obs_usage_dashboard.py --gsistat-dir /path/to/gsistats \
 | Colour | Status | Meaning |
 |---|---|---|
 | green | assimilated | intended for assimilation and assimilated |
-| black | not used | intended for assimilation but not staged, or staged and not assimilated |
-| orange | partial | intended; only some channels, subtypes or iterations assimilated |
-| vermillion | unexpected | not intended for assimilation but assimilated |
-| sky blue | monitored | intended for monitoring; staged and not assimilated |
+| red | not used | intended for assimilation but not staged, or staged and not assimilated |
+| amber | partial | intended; only some channels, subtypes or iterations assimilated |
+| black | unexpected | not intended for assimilation but assimilated |
+| turquoise | monitored | intended for monitoring; staged and not assimilated |
 | white | unused | not intended and not used |
 | grey | missing | gsistat log missing or unreadable |
 
 A ◆ after a row name means the `use` flags in the run's gsistat log differ
-from build_gsinfo. The colours are from the Okabe-Ito palette, and every
-pair remains distinguishable under simulated protanopia, deuteranopia and
-tritanopia (CIELAB ΔE ≥ 16).
+from build_gsinfo. The colours follow the figure style guides in priority
+order (AMS and AGU accessibility, then CU Boulder, then CIRES): black, white,
+CU Boulder light grey (#A2A4A3), CIRES green (#336666) and turquoise
+(#3399CC). The brands have no red or amber, so these come from Crameri's
+Scientific colour maps, which AGU recommends: lajollaS red (#D0614C) and
+bamakoS amber (#E3C961). Every pair stays distinguishable for normal vision
+and simulated protanopia, deuteranopia and tritanopia (CIE76 ΔE ≥ 25,
+`figure_style.min_color_difference`). Cell text is black or white, whichever
+contrasts more with the fill (at least 4.5:1). The change figures use the same
+colours, and the legend and caption name every status.
 
 Limitations: build_gsinfo-fix has no dated convinfo before 2022, so earlier
 cycles are judged against `convinfo/1900010100` (the merged convinfo), which
@@ -137,29 +146,35 @@ long for one figure is split into parts (`_p1`, `_p2`, ...); conventional
 parts keep each variable (ps, t, q, uv, gps, pw, sst, tcp) whole where it fits, with a gap
 between variables.
 
-* Sizes follow the [AMS figure guidelines](https://www.ametsoc.org/ams/publications/author-information/figure-information-for-authors/):
-  `--width` 3.2, 4.5, 5.5 or 6.5 in (one column to full page; default 6.5),
-  at most 9 in deep, and text at its printed size in one font (`--font-size`,
-  default 7 pt; titles 1-2 pt larger). Each part holds as many rows as fit
-  in 9 in; text so large that no row fits (12 pt in a 3.2 in figure) is an
-  error. `--format` takes any of `png pdf svg eps tif` (default png) and
-  `--dpi` sets the raster resolution (default 300). For a journal, use PDF
-  (vector, fonts embedded) or 600 dpi.
-* Branding follows the [CIRES style guide](https://ciresconnect.colorado.edu/cires-style-guide)
-  first, then [CU Boulder](https://www.colorado.edu/imc/cu-boulder-brand/visual-identity):
-  - the CIRES font Inter;
+* Figures follow the shared figure style (`scripts/figure_style.py`,
+  `share/mplstyle`) and the [AMS figure guidelines](https://www.ametsoc.org/ams/publications/author-information/figure-information-for-authors/):
+  `--width` 3.1667, 4.5, 5.5 or 6.5 in (19, 27, 33 or 39 picas, one column
+  to full page; default 6.5), at most 9 in deep, and text at its printed
+  size (`--font-size`, default the style's 8 pt; titles 1-2 pt larger,
+  legends 1 pt smaller). Each part holds as many rows as fit in 9 in; text
+  so large that no row fits is an error. Titles stay in these operational
+  figures.
+* By default `figure_style.save_figure` checks each figure and writes a
+  600 ppi PNG and the caption (`.txt`: what is shown, the status categories,
+  the period and resolution, and the archive or logs the records come from);
+  with `pdf` in `--format` it adds a vector PDF (fonts embedded, the cells
+  rasterized at 600 ppi). `--format` takes any of `png pdf svg eps tif`
+  (default `png`, as on the web) and
+  `--dpi` sets the resolution of PNG and TIFF files (default 600); other
+  formats, and PNGs at another `--dpi`, are written directly. A caption is
+  written with every figure.
+* Branding follows [CU Boulder](https://www.colorado.edu/imc/cu-boulder-brand/visual-identity)
+  and the [CIRES style guide](https://ciresconnect.colorado.edu/cires-style-guide):
   - CIRES dark blue (#333666) titles;
   - CU Boulder dark and light grays (#565A5C, #A2A4A3) for text and rules;
-  - CU Gold (#CFB87C) and CIRES turquoise (#3399CC, 50% tint) source strips.
-
-  The status colours stay Okabe-Ito, because brand colours such as CIRES
-  turquoise come too close to them under colour-vision deficiencies.
-* Inter is used if it is installed, or if its static `.ttf` files are in
-  `--font-dir` (`$OBS_USAGE_FONT_DIR`), e.g. from
-  `gh release download v4.1 --repo rsms/inter`. Otherwise the figures use
-  Helvetica Neue, Helvetica or Arial (CU Boulder's font and its substitutes).
-  `--font NAME` (`$OBS_USAGE_FONT`) picks a font; for example, use
-  `--font Arial` for an AMS submission.
+  - CU Gold (#CFB87C) and CIRES turquoise (#3399CC, 50% tint) source strips;
+  - CU Boulder light grey and CIRES green and turquoise status colours, with
+    Crameri red and amber where the brands have none (see the table above).
+* The font is the first installed font of the figure style's list
+  (`font.sans-serif` in `share/mplstyle/ams_agu_cu_cires.mplstyle`: Helvetica,
+  Arial and their metric clones first). `--font NAME` (`$OBS_USAGE_FONT`)
+  picks another font, and `--font-dir` (`$OBS_USAGE_FONT_DIR`) adds `.ttf`
+  files, e.g. Arial or Helvetica where they are not installed.
 
 ### Production: record every cycle, chart from the archive
 The `obs_usage` task of `cylc_scout_gdas_gsi_soca_diags/flow.cylc` runs
@@ -274,7 +289,8 @@ strip then also shows the experiment.
 66 MB in 456 monthly files. In `full` mode, recording adds no S3 downloads.
 One month of 6-hourly cycles (5 figures) takes about 3 s to draw, a 5-year
 monthly overview about 8 s and the 38-year overview about 70 s (260 MB of
-memory).
+memory) as 300 dpi PNGs; 600 ppi PNGs with PDFs took about 2.5
+times as long in a test with synthetic records.
 
 # How To Run a Workflow
 

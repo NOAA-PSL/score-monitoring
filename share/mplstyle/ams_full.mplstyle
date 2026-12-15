@@ -1,0 +1,2 @@
+# AMS full page width: 39 picas = 6.5 in (16.5 cm) wide at final size.
+figure.figsize: 6.5, 4.875
