@@ -45,19 +45,24 @@ ABSENT = 'absent'
 MISSING = 'missing'
 FAILURES = (UNEXPECTED, NOT_ASSIMILATED, NOT_STAGED, PARTIAL)
 
-# dashboard statuses, most severe first: (label, color). Black, white, gray
-# and Okabe & Ito (2008) colors; every pair keeps a CIELAB difference >= 16
-# when simulated for protan, deutan and tritan vision (Machado et al. 2009).
+# dashboard statuses, most severe first: (label, color). Categorical fills from
+# the figure style guides in their priority order (AMS and AGU accessibility,
+# CU Boulder, CIRES): black, white, CU Boulder light gray, CIRES green and
+# turquoise, and, as the brands have no red or amber, the red and amber of
+# Crameri's Scientific colour maps lajollaS and bamakoS (AGU's recommendation;
+# doi:10.5281/zenodo.1243862). Every pair differs by CIE76 dE >= 25 for normal
+# vision and simulated protanopia, deuteranopia and tritanopia (Machado et al.
+# 2009; figure_style.min_color_difference).
 STATUSES = OrderedDict([
-    ('unexpected', ('Not intended, but assimilated', '#D55E00')),
+    ('unexpected', ('Not intended, but assimilated', '#000000')),
     ('not_used', ('Intended, but not assimilated (no obs staged, or none used)',
-                  '#000000')),
+                  '#D0614C')),
     ('partial', ('Intended, partly assimilated (an intended channel, subtype '
-                 'or outer iteration was not)', '#E69F00')),
-    ('missing', ('gsistat log missing or unreadable', '#BBBBBB')),
-    ('assimilated', ('Intended and assimilated', '#009E73')),
+                 'or outer iteration was not)', '#E3C961')),
+    ('missing', ('gsistat log missing or unreadable', '#A2A4A3')),
+    ('assimilated', ('Intended and assimilated', '#336666')),
     ('monitored', ('Not intended for assimilation; staged and monitored',
-                   '#56B4E9')),
+                   '#3399CC')),
     ('unused', ('Not intended and not used', '#FFFFFF')),
 ])
 OUTCOME_STATUS = {

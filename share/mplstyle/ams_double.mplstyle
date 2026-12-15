@@ -1,0 +1,2 @@
+# AMS two columns: 33 picas = 5.5 in (14 cm) wide at final size.
+figure.figsize: 5.5, 4.125

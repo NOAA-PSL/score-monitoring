@@ -9,23 +9,28 @@ conventional) and dashboard page. A group too long for one page is split into
 parts; conventional parts keep each variable (ps, t, q, uv, gps) together
 where it fits.
 
-Sizes follow the AMS journal figure guidelines:
-- the width is a standard AMS width: 3.2, 4.5, 5.5 or 6.5 in (19, 27, 33 or 39 picas);
-- text is drawn at its printed size, 7 pt by default with 1-2 pt larger titles,
-  in the same font in every figure;
-- a figure is at most 9 in deep.
-Rasters default to 300 dpi. For a journal submission, use PDF (vector, fonts
-embedded) or 600 dpi.
+The figures follow the shared figure style (figure_style.py and
+share/mplstyle/ams_agu_cu_cires.mplstyle), AMS journal requirements first:
+- the width is an AMS width: 19, 27, 33 or 39 picas (3.1667, 4.5, 5.5 or
+  6.5 in; figure_style.WIDTHS);
+- text is drawn at its printed size, by default the style's 8 pt with 1-2 pt
+  larger titles and legends 1 pt smaller (7 pt), in the first installed font
+  of the style's list (font.sans-serif: Helvetica, Arial and their metric
+  clones first);
+- lines are at least 0.25 pt and a figure is at most 9 in deep;
+- figure_style.save_figure checks each figure and writes a 600 ppi PNG, a
+  vector PDF (fonts embedded, the cells rasterized at 600 ppi) and a caption
+  (.txt) side by side; svg, eps and tif files, and PNGs at another --dpi,
+  are written directly at --dpi.
+Titles stay in the figures, which are operational monitoring figures.
 
-Branding follows CIRES first, then CU Boulder:
-- the CIRES typeface Inter if it is installed or its static .ttf files are in
-  --font-dir; otherwise Helvetica Neue, Helvetica or Arial (CU Boulder's
-  typeface and its substitute, which are also AMS standard fonts);
+Branding follows CU Boulder and CIRES:
 - CIRES dark blue titles;
 - CU Boulder grays for text and rules;
 - CU Gold and CIRES turquoise source strips.
-The status colors stay the Okabe & Ito set: brand colors such as CIRES
-turquoise come too close to them under simulated color-vision deficiencies.
+Status colors are categorical fills, not colormaps, chosen to stay distinct
+with color-vision deficiencies (obs_usage_status.STATUSES); the legend and the
+caption name every category, so color is not the only cue.
 """
 
 import math
@@ -33,11 +38,18 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import SimpleNamespace
 
+import matplotlib
+
+import figure_style as fs
 from obs_usage_status import CONVENTIONAL, CONVENTIONAL_VARIABLES, GROUPS, OZONE, RADIANCE
 
-AMS_WIDTHS = (3.2, 4.5, 5.5, 6.5)  # in: one column, 2/3 page, two columns, full page
+AMS_WIDTHS = tuple(fs.WIDTHS['ams'].values())  # in: 19, 27, 33 and 39 picas
 MAX_HEIGHT = 9.0  # in
-FONTS = ('Inter', 'Helvetica Neue', 'Helvetica', 'Arial', 'Liberation Sans', 'DejaVu Sans')
+# the shared style's fonts (font.sans-serif, preferred first) and text sizes
+STYLE_RC = matplotlib.rc_params_from_file(str(fs.STYLE), use_default_template=False)
+FONT_SIZE = STYLE_RC['font.size']  # pt
+LEGEND_OFFSET = STYLE_RC['font.size'] - STYLE_RC['legend.fontsize']  # pt smaller legends
+SAVE_DPI = 600  # ppi of the PNGs written by figure_style.save_figure
 FORMATS = ('png', 'pdf', 'svg', 'eps', 'tif')
 TITLE_COLOR = '#333666'  # CIRES dark blue
 TEXT_COLOR = '#565A5C'  # CU Boulder dark gray (7:1 contrast on white)
@@ -45,7 +57,13 @@ RULE_COLOR = '#A2A4A3'  # CU Boulder light gray
 GRID_COLOR = '#D0D1D1'  # CU Boulder light gray, 50% tint
 # source strips: none, CU Gold, CIRES turquoise (50% tint), mixed (CU light gray)
 SOURCE_COLORS = ['#FFFFFF', '#CFB87C', '#99CCE5', '#A2A4A3']
+# names of the fill colors in captions
+COLOR_NAMES = {'#000000': 'black', '#FFFFFF': 'white', '#A2A4A3': 'gray',
+               '#D0614C': 'red', '#E3C961': 'amber', '#336666': 'green',
+               '#3399CC': 'turquoise', '#CFB87C': 'gold', '#99CCE5': 'light blue'}
 GROUP_FILES = {RADIANCE: 'radiance', OZONE: 'ozone', CONVENTIONAL: 'conventional'}
+GROUP_ROWS = {RADIANCE: 'satellite sensor', OZONE: 'ozone sensor',
+              CONVENTIONAL: 'conventional variable and PrepBUFR report type'}
 MARK = '\u25c6'
 LINE_SPACING = 1.2
 MARGIN, LABEL_GAP, SWATCH, SWATCH_GAP = 0.08, 0.05, 0.1, 0.06  # in
@@ -61,10 +79,10 @@ class FigureSizeError(ValueError):
 class FigureStyle:
     """Width (in), text size (pt), raster resolution, formats and fonts
     (preferred first; later ones supply missing glyphs)."""
-    width: float = 6.5
-    size: float = 7.0
-    dpi: int = 300
-    formats: tuple = ('png',)
+    width: float = AMS_WIDTHS[-1]
+    size: float = FONT_SIZE
+    dpi: int = SAVE_DPI
+    formats: tuple = ('png', 'pdf')
     fonts: list = field(default_factory=lambda: ['DejaVu Sans'])
     _widths: dict = field(default_factory=dict, repr=False)
     _heights: dict = field(default_factory=dict, repr=False)
@@ -72,6 +90,11 @@ class FigureStyle:
     @property
     def row_height(self):
         return self.size * 1.25 / 72
+
+    @property
+    def legend_size(self):
+        """Legend text size: smaller than the text as in the style (7 pt for 8 pt)."""
+        return self.size - LEGEND_OFFSET
 
     def lines_height(self, count, size=None, weight='normal'):
         """Height in inches of ``count`` lines of text as matplotlib lays them
@@ -133,20 +156,66 @@ class FigureStyle:
         return lines
 
 
-def figure_style(width=6.5, size=7.0, dpi=300, formats=('png',), font=None, font_dir=None):
+def figure_style(width=AMS_WIDTHS[-1], size=FONT_SIZE, dpi=SAVE_DPI, formats=('png', 'pdf'),
+                 font=None, font_dir=None):
     """Style that uses ``font`` if given and installed, else the first
-    installed font of FONTS. Adds the .ttf files in ``font_dir`` (e.g. the
-    static Inter fonts) first."""
+    installed font of the shared style's list (font.sans-serif). Adds the
+    .ttf files in ``font_dir`` (e.g. Arial) first."""
     from matplotlib import font_manager
     if font_dir:
         for path in sorted(Path(font_dir).expanduser().rglob('*.[tT][tT][fF]')):
             font_manager.fontManager.addfont(str(path))
     installed = {entry.name for entry in font_manager.fontManager.ttflist}
+    preferred = list(STYLE_RC['font.sans-serif'])
     if font and font not in installed:
-        print(f'warning: font {font!r} is not installed; using {FONTS}')
-    fonts = [name for name in dict.fromkeys(([font] if font else []) + list(FONTS))
+        print(f'warning: font {font!r} is not installed; using {tuple(preferred)}')
+    fonts = [name for name in dict.fromkeys(([font] if font else []) + preferred)
              if name in installed]
     return FigureStyle(width, size, dpi, tuple(formats), fonts or ['DejaVu Sans'])
+
+
+def color_name(color):
+    return COLOR_NAMES.get(color.upper(), color)
+
+
+def sentence(label):
+    """A legend label as the rest of a sentence: 'Not used' -> 'not used'."""
+    return label[0].lower() + label[1:] if label[1:2].islower() else label
+
+
+def fill_cells(ax, x_edges, y_edges, colors):
+    """Cells of fixed ``colors`` (rows of colors): categories, so they are
+    filled like legend swatches rather than mapped through a colormap (which
+    figure_style.check_colors would require to be a colorCET map)."""
+    import numpy as np
+    from matplotlib.collections import QuadMesh
+    from matplotlib.colors import to_rgba_array
+    x, y = np.meshgrid(x_edges, y_edges)
+    ax.add_collection(QuadMesh(np.stack([x, y], axis=-1), antialiased=False,
+                               facecolors=to_rgba_array(np.ravel(colors)),
+                               edgecolors='none'), autolim=False)
+
+
+def save(fig, stem, caption, style):
+    """Write ``<stem>.<format>`` for each of ``style.formats`` and the caption
+    ``<stem>.txt``; return their paths.
+
+    PNG at SAVE_DPI and PDF go through figure_style.save_figure, which checks
+    the figure first (AMS width, lines) and rasterizes the cells of the PDF at
+    600 ppi. The other formats, and PNGs at another ``style.dpi``, are written
+    directly at ``style.dpi``, before the cells are rasterized."""
+    checked = [kind for kind in style.formats
+               if kind == 'pdf' or (kind == 'png' and style.dpi == SAVE_DPI)]
+    paths = [stem.with_name(f'{stem.name}.{kind}') for kind in style.formats]
+    for kind, path in zip(style.formats, paths):
+        if kind not in checked:
+            fig.savefig(path, dpi=style.dpi)
+    text = stem.with_name(f'{stem.name}.txt')
+    if checked:
+        fs.save_figure(fig, stem, caption, allow_title=True, formats=checked)
+    else:
+        text.write_text(f'{caption.body()}\n')
+    return paths + [text]
 
 
 def variable(row):
@@ -179,8 +248,8 @@ def paginate(rows, capacity):
 
 
 def text_color(hex_color):
-    red, green, blue = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    return 'black' if 0.299 * red + 0.587 * green + 0.114 * blue > 0.6 else 'white'
+    """Black or white, whichever contrasts more with the fill ``hex_color``."""
+    return max(('black', 'white'), key=lambda color: fs.contrast_ratio(hex_color, color))
 
 
 def x_ticks(columns, resolution, style, cell_w):
@@ -253,16 +322,19 @@ class Chart:
     ``{row: text}``. ``strips`` are drawn above the chart as
     ``[(label, {column: source}, shorten)]``. ``cell_text`` is
     ``{(row, column): text}``; it is drawn in a group only if all of it fits,
-    and then ``cell_note`` is added to the axis label.
+    and then ``cell_note`` is added to the axis label. ``caption`` (a
+    figure_style.Caption) describes the page; each figure's caption adds its
+    group, legend, strips and cell text.
     """
 
     def __init__(self, style, cells, columns, resolution, palette, row_labels, *,
                  title, subtitle, info, xlabel, footnote, marks=None, cell_text=None,
-                 cell_note='', strips=None):
+                 cell_note='', strips=None, caption=None):
         self.style, self.cells, self.columns = style, cells, list(columns)
         self.resolution, self.palette, self.title, self.marks = resolution, palette, title, marks
         self.xlabel, self.cell_text, self.cell_note = xlabel, cell_text or {}, cell_note
-        self.strips = strips or []
+        self.strips, self.caption = strips or [], caption or fs.Caption('')
+        self.name = subtitle or ''
         self.row_labels = {row: row_labels[row] + (f' {MARK}' if marks and marks.get(row)
                                                    else '') for row in cells}
         self.text_w = style.width - 2 * MARGIN
@@ -282,14 +354,15 @@ class Chart:
         columns = 2 if self.style.width >= 4.5 else 1
         column_w = self.text_w / columns
         per_column = math.ceil(len(entries) / columns)
+        size = self.style.legend_size
         placed, height = [], 0.0
         for c in range(columns):
             y = 0.0
             for color, label in entries[c * per_column:(c + 1) * per_column]:
                 indent = SWATCH + SWATCH_GAP if color else 0.0
-                lines = self.style.wrap(label.split(' '), column_w - indent - 0.1)
+                lines = self.style.wrap(label.split(' '), column_w - indent - 0.1, size)
                 placed.append((c * column_w, y, indent, color, '\n'.join(lines)))
-                y += self.style.lines_height(len(lines)) + 0.03
+                y += self.style.lines_height(len(lines), size) + 0.03
             height = max(height, y)
         return placed, height
 
@@ -336,13 +409,16 @@ class Chart:
                                self.style.size + 2, weight='bold')
 
     def save(self, out, stem, suffix=''):
-        """Draw ``<stem>_<group>[_p<part>]<suffix>.<format>`` for every group
-        with rows; return the paths written."""
-        import matplotlib
+        """Draw ``<stem>_<group>[_p<part>]<suffix>.<format>`` and its caption
+        (``.txt``) for every group with rows; return the paths written."""
         matplotlib.use('Agg')
         written = []
         with matplotlib.rc_context({'font.family': self.style.fonts, 'pdf.fonttype': 42,
-                                    'ps.fonttype': 42, 'svg.fonttype': 'none'}):
+                                    'ps.fonttype': 42, 'svg.fonttype': 'none',
+                                    'savefig.bbox': 'standard', 'savefig.facecolor': 'white',
+                                    # placed by hand: no layout engine, even between saves
+                                    'figure.autolayout': False,
+                                    'figure.constrained_layout.use': False}):
             for group in GROUPS:
                 rows = [row for row in self.cells if row[0] == group]
                 if not rows:
@@ -356,7 +432,7 @@ class Chart:
                 capacity = int((MAX_HEIGHT - fixed) / self.style.row_height)
                 if capacity < 1:
                     raise FigureSizeError(
-                        f'{self.style.size:g} pt text is too large for a {self.style.width:g} '
+                        f'{self.style.size:g} pt text is too large for a {self.style.width:.5g} '
                         f'in wide figure: no row fits within {MAX_HEIGHT:g} in; use a '
                         'smaller --font-size or a larger --width')
                 parts = paginate(rows, capacity)
@@ -372,7 +448,6 @@ class Chart:
     def _draw(self, out, name, rows, layout, title_lines):
         import matplotlib.pyplot as plt
         import numpy as np
-        from matplotlib.colors import ListedColormap
         from matplotlib.patches import Rectangle
 
         style, width = self.style, self.style.width
@@ -431,9 +506,7 @@ class Chart:
                     sources, self.columns, shorten, lambda text, columns: style.fit(
                         text, columns * layout.cell_w - 0.05, style.size - 0.5,
                         keep='end'))
-                ax.pcolormesh(x_edges, [i, i + 1], [values],
-                              cmap=ListedColormap(SOURCE_COLORS), vmin=-0.5,
-                              vmax=len(SOURCE_COLORS) - 0.5)
+                fill_cells(ax, x_edges, [i, i + 1], [[SOURCE_COLORS[v] for v in values]])
                 for j, text in texts.items():
                     ax.text(j + 0.03 / layout.cell_w, i + 0.5, text,
                             fontsize=style.size - 0.5, ha='left', va='center',
@@ -449,15 +522,12 @@ class Chart:
             ax.tick_params(axis='x', bottom=True, labelbottom=True)
         if len(blocks) > 1:  # frame each block instead of the whole axes
             ax.spines[:].set_visible(False)
-        keys = list(self.palette)
-        cmap = ListedColormap([color for _, color in self.palette.values()])
         positions = []
         for first, end, top in blocks:
             count = end - first
-            ax.pcolormesh(x_edges, top + np.arange(count + 1),
-                          [[keys.index(self.cells[row][column]) for column in self.columns]
-                           for row in rows[first:end]],
-                          cmap=cmap, vmin=-0.5, vmax=len(keys) - 0.5)
+            fill_cells(ax, x_edges, top + np.arange(count + 1),
+                       [[self.palette[self.cells[row][column]][1] for column in self.columns]
+                        for row in rows[first:end]])
             ax.hlines(top + np.arange(1, count), 0, ncols, color=GRID_COLOR, linewidth=0.3)
             ax.vlines(layout.starts, top, top + count, color=RULE_COLOR, linewidth=0.4)
             if len(blocks) > 1:
@@ -478,7 +548,7 @@ class Chart:
         y += (span * row_h + self._ticks_height() + style.lines_height(len(layout.xlabel))
               + 3 / 72 + 0.12)
 
-        line_h = style.lines_height(1)
+        line_h = style.lines_height(1, style.legend_size)
         for x0, y0, indent, color, text in self.legend:
             if color:
                 fig.add_artist(Rectangle(
@@ -486,15 +556,35 @@ class Chart:
                     SWATCH / width, SWATCH / height, transform=fig.transFigure,
                     facecolor=color, edgecolor=TEXT_COLOR, linewidth=0.4))
             fig.text((MARGIN + x0 + indent) / width, fy(y + y0), text, ha='left',
-                     va='top', fontsize=style.size, color='black',
+                     va='top', fontsize=style.legend_size, color='black',
                      linespacing=LINE_SPACING)
         y += self.legend_h + 0.06
         fig.text(MARGIN / width, fy(y), '\n'.join(self.footnote), ha='left', va='top',
                  fontsize=style.size, color=TEXT_COLOR, linespacing=LINE_SPACING)
 
-        paths = []
-        for extension in style.formats:
-            paths.append(out / f'{name}.{extension}')
-            fig.savefig(paths[-1], dpi=style.dpi, facecolor='white')
+        paths = save(fig, out / name, self._caption(rows, layout, title_lines), style)
         plt.close(fig)
         return paths
+
+    def _caption(self, rows, layout, title_lines):
+        """The caption of one figure: its title, rows and colors in words, then
+        the page's caption."""
+        page = self.caption
+        group = rows[0][0]
+        title = ' '.join(title_lines) + (f' ({self.name})' if self.name else '')
+        details = [f'One row per {GROUP_ROWS[group]}.'] + [
+            f'{color_name(color)[0].upper()}{color_name(color)[1:]}: {sentence(label)}.'
+            for label, color in self.palette.values()]
+        if self.marks is not None:
+            details.append(f'{MARK} after a name: run usage flags differ from build_gsinfo.')
+        if self.strips:
+            tones = [color_name(color) for color in SOURCE_COLORS]
+            details.append(
+                f"Above the chart: the {' and the '.join(label for label, _, _ in self.strips)} "
+                f'of each column, labeled where it changes and alternately {tones[1]} and '
+                f'{tones[2]}; {tones[3]} where a column has several, {tones[0]} where it has '
+                'none.')
+        if layout.cell_text and self.cell_note:
+            details.append(f'Cell {self.cell_note}.')
+        return fs.Caption(f'{title}. {page.summary}', ' '.join(details + [page.details]),
+                          page.statistics, page.data)

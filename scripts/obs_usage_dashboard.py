@@ -10,8 +10,9 @@ what GSI actually did according to the gsistat log of every cycle. By
 default every 6-hourly cycle is one column and one page is drawn per month;
 ``--resolution month`` rolls cycles up into a conservative monthly overview
 (one column per month). Each page is drawn as one figure per group
-(satellite radiance, ozone, conventional), sized for AMS journals
-(``--width``, see obs_usage_figures.py).
+(satellite radiance, ozone, conventional) in the shared figure style, sized
+for AMS journals (``--width``, see obs_usage_figures.py): by default a 600 ppi
+PNG and a vector PDF, each figure with its caption (.txt).
 
 Production (cycles recorded by the obs_usage_record.py cylc task):
 
@@ -60,8 +61,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from obs_usage_archive import (month_path, parse_source, parse_time,  # noqa: E402
                                read_month, record_results, select_latest,
                                source_label)
-from obs_usage_figures import (AMS_WIDTHS, FORMATS, GROUP_FILES, Chart,  # noqa: E402
-                               FigureSizeError, figure_style)
+from obs_usage_figures import (AMS_WIDTHS, FONT_SIZE, FORMATS, GROUP_FILES,  # noqa: E402
+                               LEGEND_OFFSET, SAVE_DPI, STYLE_RC, Chart, FigureSizeError,
+                               figure_style)
+from figure_style import Caption  # noqa: E402
 from obs_usage_gsinfo import (DEFAULT_GSINFO_REF, DEFAULT_GSINFO_URL,  # noqa: E402
                               GsinfoInventory, GsinfoSource)
 from obs_usage_gsistat import parse_gsistat  # noqa: E402
@@ -89,21 +92,43 @@ GNSSRO_SATELLITES = {
     755: 'COSMIC-2 E6', 786: 'C/NOFS', 803: 'GRACE-FO 1', 804: 'GRACE-FO 2',
     820: 'SAC-C', 821: 'SAC-D', 825: 'KOMPSAT-5'}
 
-# change between a baseline version and the current one; same CVD-safe colors
+# change between a baseline version and the current one; colors of the
+# statuses (STATUSES) of similar meaning, so they stay distinct with CVD too
 CHANGES = OrderedDict([
-    ('worse', ('Worse than the baseline', '#D55E00')),
+    ('worse', ('Worse than the baseline', '#D0614C')),
     ('still_failing', ('Failing in both versions', '#000000')),
-    ('improved', ('Fixed or improved since the baseline', '#009E73')),
-    ('changed', ('Changed, failing in neither (e.g. intent changed)', '#56B4E9')),
-    ('not_comparable', ('Missing in either version', '#BBBBBB')),
+    ('improved', ('Fixed or improved since the baseline', '#336666')),
+    ('changed', ('Changed, failing in neither (e.g. intent changed)', '#3399CC')),
+    ('not_comparable', ('Missing in either version', '#A2A4A3')),
     ('same', ('Unchanged, not failing', '#FFFFFF')),
 ])
 SCORE = {'unexpected': 0, 'not_used': 0, 'partial': 1, 'assimilated': 2,
          'monitored': 2, 'unused': 2}
+# captions: what compare_cell computes, and that the figures show no statistics
+CHANGE_RULE = (
+    'Statuses rank as failing (not intended but assimilated, or intended but not '
+    'assimilated), partly assimilated, or not failing (assimilated, monitored, or not '
+    'intended and not used). A cell is worse or improved if its rank fell or rose; failing '
+    'in both versions if its rank stayed below not failing; changed if it became another '
+    'status that is not failing; unchanged if its status stayed the same and not failing; '
+    'and missing in either version if either status is missing (gsistat log missing or '
+    'unreadable).')
+STATISTICS = 'The figure shows categories and counts only; no statistical tests are applied.'
 
 
 def parse_month(text):
     return dt.datetime.strptime(text, '%Y-%m')
+
+
+def ams_width(text):
+    """``--width``: the AMS width within 0.01 in of ``text`` (e.g. 3.1667 or
+    3.17 for 19 picas)."""
+    try:
+        return next(width for width in AMS_WIDTHS if abs(float(text) - width) <= 0.01)
+    except (ValueError, StopIteration):
+        raise argparse.ArgumentTypeError(
+            f'{text!r} is not an AMS width (in): '
+            + ', '.join(f'{width:.5g}' for width in AMS_WIDTHS)) from None
 
 
 def parse_stream(text):
@@ -500,12 +525,34 @@ def gsinfo_parts(versions, limit=2):
     return parts
 
 
+def caption_parts(args, page, columns, version, iterations, created):
+    """The period and resolution of a page, and the source of its records, in
+    caption sentences."""
+    if args.resolution == 'cycle':
+        period = f'{columns[0]:%B %Y}, one column per {args.cycle_hours}-hourly cycle.'
+    else:
+        period = f'{columns[0]:%B %Y} to {columns[-1]:%B %Y}, one column per month.'
+    if args.archive:
+        names = ', '.join(name + (f' (from {start:%Y-%m-%dT%H})' if start else '')
+                          for name, start in args.streams)
+        records = (f"Records: obs-usage archive {args.archive}, experiment"
+                   f"{'s' if len(args.streams) > 1 else ''} {names}, one record per cycle "
+                   'written by obs_usage_record.py from the GSI gsistat log; version: '
+                   f'{version}.')
+    else:
+        records = (f'Records: the GSI gsistat logs in {args.gsistat_dir}, evaluated by '
+                   'obs_usage_dashboard.py.')
+    return period, (f"{records} build_gsinfo: {', '.join(gsinfo_parts(page['gsinfo']))}. "
+                    f'Outer iterations checked: {iterations}. Cycles present: '
+                    f"{page['present']} of {page['expected']}. Created {created:%Y-%m-%d}.")
+
+
 def remove_figures(out, stem):
-    """Delete the figures of an earlier run of a page; its number of parts may
-    have changed (``<stem>_dashboard.png`` and ``<stem>_change.png`` are the
-    single-figure names of earlier versions)."""
+    """Delete the figures and captions of an earlier run of a page; its number
+    of parts may have changed (``<stem>_dashboard.png`` and
+    ``<stem>_change.png`` are the single-figure names of earlier versions)."""
     pattern = re.compile(re.escape(stem) + r'_(dashboard|change|(%s)(_p\d+)?(_change)?)\.(%s)'
-                         % ('|'.join(GROUP_FILES.values()), '|'.join(FORMATS)))
+                         % ('|'.join(GROUP_FILES.values()), '|'.join(FORMATS + ('txt',))))
     for path in out.glob(f'{stem}_*'):
         if pattern.fullmatch(path.name):
             path.unlink()
@@ -548,6 +595,7 @@ def make_page(args, source, stem, months, columns, column_of, labels, style, sta
                 'outer iteration (ozone sensors are checked as a whole, not per level)'
                 + ('; a month is green only if every cycle is green.'
                    if args.resolution == 'month' else '.'))
+    period, data = caption_parts(args, page, columns, version, iterations, created)
     strips = []
     if args.archive:
         strips.append(('cylc install/run (iN/rM)', page['sources'], short_run))
@@ -571,6 +619,9 @@ def make_page(args, source, stem, months, columns, column_of, labels, style, sta
         marks={row: any(cell.mismatch for cell in cells.values())
                for row, cells in table.items()},
         cell_text=cell_text, cell_note='numbers: failing cycles', strips=strips,
+        caption=Caption(period, footnote + (
+            ' A month takes the most severe status of its cycles (colors are listed most '
+            'severe first).' if args.resolution == 'month' else ''), STATISTICS, data),
     ).save(out, stem)
     tables = [status_csv, evidence_csv]
 
@@ -605,6 +656,8 @@ def make_page(args, source, stem, months, columns, column_of, labels, style, sta
             subtitle=args.title, info=[span, f'baseline: {base_text}', f'current: {version}'],
             xlabel=xlabel, footnote='Statuses are compared cell by cell; failing = intended '
             'but not (fully) assimilated, or assimilated but not intended.',
+            caption=Caption(f'{period} Baseline: {base_text}; current: {version}.',
+                            CHANGE_RULE, STATISTICS, data),
         ).save(out, stem, '_change')
         tables.append(out / f'{stem}_changes.csv')
         write_changes(tables[-1], current, before, changes, args.resolution, labels,
@@ -618,7 +671,7 @@ def make_page(args, source, stem, months, columns, column_of, labels, style, sta
                 column_name(column, args.resolution), {})
             period.setdefault(group, {}).setdefault(cell.status, 0)
             period[group][cell.status] += 1
-    summary['figures'] = [path.name for path in figures]
+    summary['figures'] = [path.name for path in figures if path.suffix != '.txt']
     summary_json.write_text(json.dumps(summary, indent=2, default=str) + '\n')
     state[stem] = signature
     if not figures:
@@ -692,25 +745,32 @@ def main(argv=None):
     parser.add_argument('--output-dir', default='.',
                         help='where figures, CSVs and JSON are written (default: .)')
     figures = parser.add_argument_group(
-        'figures', 'One figure per group and page, sized for AMS journals; long groups '
+        'figures', 'One figure per group and page in the shared figure style '
+        '(figure_style.py), sized for AMS journals, each with a caption (.txt); long groups '
         'are split into parts at most 9 in deep.')
-    figures.add_argument('--width', type=float, choices=AMS_WIDTHS, default=6.5,
-                         help='width in inches: 3.2 (one column), 4.5, 5.5 (two columns) '
-                              'or 6.5 (default)')
-    figures.add_argument('--font-size', type=float, default=7.0,
-                         help='text size in points (default: 7; titles are 1-2 pt larger)')
+    figures.add_argument('--width', type=ams_width, default=AMS_WIDTHS[-1],
+                         metavar='{3.1667,4.5,5.5,6.5}',
+                         help='AMS width in inches: 3.1667 (19 pc, one column), 4.5 (27 pc), '
+                              '5.5 (33 pc, two columns) or 6.5 (39 pc, full page; default)')
+    figures.add_argument('--font-size', type=float, default=FONT_SIZE,
+                         help=f'text size in points (default: {FONT_SIZE:g}, as in the figure '
+                              'style; titles are 1-2 pt larger and legends '
+                              f'{LEGEND_OFFSET:g} pt smaller)')
     figures.add_argument('--format', nargs='+', choices=FORMATS, default=['png'],
-                         help='file formats (default: png); pdf, svg and eps are vector '
-                              'graphics with embedded fonts')
-    figures.add_argument('--dpi', type=int, default=300,
-                         help='resolution of png and tif (default: 300)')
+                         help='file formats (default: png, as on the web); png at the '
+                              'default --dpi and '
+                              'pdf are written by figure_style.save_figure, the others '
+                              'directly; pdf, svg and eps are vector graphics (pdf and eps '
+                              'with embedded fonts)')
+    figures.add_argument('--dpi', type=int, default=SAVE_DPI,
+                         help=f'resolution of png and tif in ppi (default: {SAVE_DPI})')
     figures.add_argument('--font', default=os.getenv('OBS_USAGE_FONT'),
                          help='font to use (default: $OBS_USAGE_FONT, else the first '
-                              'installed of Inter (CIRES), Helvetica Neue, Helvetica, '
-                              'Arial, Liberation Sans, DejaVu Sans)')
+                              'installed font of the figure style: '
+                              + ', '.join(STYLE_RC['font.sans-serif']) + ')')
     figures.add_argument('--font-dir', default=os.getenv('OBS_USAGE_FONT_DIR'),
-                         help='directory of .ttf fonts to add, e.g. the static Inter '
-                              'fonts (default: $OBS_USAGE_FONT_DIR)')
+                         help='directory of .ttf fonts to add, e.g. Arial or Helvetica '
+                              '(default: $OBS_USAGE_FONT_DIR)')
     args = parser.parse_args(argv)
 
     if args.dpi < 72 or not 5 <= args.font_size <= 12:
