@@ -95,11 +95,11 @@ GNSSRO_SATELLITES = {
 # change between a baseline version and the current one; colors of the
 # statuses (STATUSES) of similar meaning, so they stay distinct with CVD too
 CHANGES = OrderedDict([
-    ('worse', ('Worse than the baseline', '#D55E00')),
+    ('worse', ('Worse than the baseline', '#D0614C')),
     ('still_failing', ('Failing in both versions', '#000000')),
-    ('improved', ('Fixed or improved since the baseline', '#058750')),
-    ('changed', ('Changed, failing in neither (e.g. intent changed)', '#56B4E9')),
-    ('not_comparable', ('Missing in either version', '#BBBBBB')),
+    ('improved', ('Fixed or improved since the baseline', '#336666')),
+    ('changed', ('Changed, failing in neither (e.g. intent changed)', '#3399CC')),
+    ('not_comparable', ('Missing in either version', '#A2A4A3')),
     ('same', ('Unchanged, not failing', '#FFFFFF')),
 ])
 SCORE = {'unexpected': 0, 'not_used': 0, 'partial': 1, 'assimilated': 2,
@@ -756,8 +756,9 @@ def main(argv=None):
                          help=f'text size in points (default: {FONT_SIZE:g}, as in the figure '
                               'style; titles are 1-2 pt larger and legends '
                               f'{LEGEND_OFFSET:g} pt smaller)')
-    figures.add_argument('--format', nargs='+', choices=FORMATS, default=['png', 'pdf'],
-                         help='file formats (default: png pdf); png at the default --dpi and '
+    figures.add_argument('--format', nargs='+', choices=FORMATS, default=['png'],
+                         help='file formats (default: png, as on the web); png at the '
+                              'default --dpi and '
                               'pdf are written by figure_style.save_figure, the others '
                               'directly; pdf, svg and eps are vector graphics (pdf and eps '
                               'with embedded fonts)')

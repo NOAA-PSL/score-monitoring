@@ -108,22 +108,24 @@ def _line_figure(**line):
     return fig
 
 
-def test_save_figure_writes_png_pdf_and_caption(tmp_path):
+def test_save_figure_writes_png_and_caption(tmp_path, monkeypatch):
+    monkeypatch.delenv("SCORE_FIGURE_FORMATS", raising=False)
     fig = _line_figure()
     fig.suptitle("Operational title")
     caption = fs.Caption(summary="A test figure.", statistics="No statistics.")
     fs.save_figure(fig, tmp_path / "test.png", caption, allow_title=True, statistics=True)
     assert (tmp_path / "test.txt").read_text() == "A test figure. No statistics.\n"
     assert (tmp_path / "test.png").stat().st_size > 0
-    assert (tmp_path / "test.pdf").read_bytes().startswith(b"%PDF")
+    assert not (tmp_path / "test.pdf").exists()
     fs.save_figure(fig, tmp_path / "numbered", caption, number=2, allow_title=True)
     assert (tmp_path / "numbered.txt").read_text().startswith("FIG. 2. A test figure.")
 
 
 def test_save_figure_formats_follow_the_environment(tmp_path, monkeypatch):
-    monkeypatch.setenv("SCORE_FIGURE_FORMATS", "png")
-    fs.save_figure(_line_figure(), tmp_path / "only_png.png", fs.Caption("Test."))
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["only_png.png", "only_png.txt"]
+    monkeypatch.setenv("SCORE_FIGURE_FORMATS", "png pdf")
+    fs.save_figure(_line_figure(), tmp_path / "both.png", fs.Caption("Test."))
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["both.pdf", "both.png", "both.txt"]
+    assert (tmp_path / "both.pdf").read_bytes().startswith(b"%PDF")
 
 
 def test_save_figure_enforces_conventions(tmp_path):
