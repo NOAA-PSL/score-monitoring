@@ -20,7 +20,8 @@ import obs_usage_record  # noqa: E402
 from obs_usage_archive import (append_record, make_record, month_path,  # noqa: E402
                                parse_workflow_id, read_month, select_latest)
 from obs_usage_figures import (SOURCE_COLORS, Chart, FigureSizeError,  # noqa: E402
-                               FigureStyle, figure_style, paginate, source_strip)
+                               FigureStyle, figure_style, paginate, source_strip,
+                               text_color)
 from obs_usage_gsinfo import GsinfoInventory, GsinfoSource  # noqa: E402
 from obs_usage_gsistat import parse_lines  # noqa: E402
 from obs_usage_status import (CONVENTIONAL, OZONE, RADIANCE, STATUSES,  # noqa: E402
@@ -254,9 +255,9 @@ def test_dashboard_end_to_end(gsinfo_repo, tmp_path):
         (out / 'obs_usage_201505_201505_monthly_status.csv').open())}
     assert rows['amsua_n15'] == 'partial' and rows['hirs4_n19'] == 'missing'
     figure = out / 'obs_usage_201505_201505_monthly_radiance'
-    with Image.open(figure.with_suffix('.png')) as image:  # by default a 600 ppi PNG and a PDF
+    with Image.open(figure.with_suffix('.png')) as image:  # by default a 600 ppi PNG, no PDF
         assert image.width == 6.5 * 600 and round(image.info['dpi'][0]) == 600
-    assert figure.with_suffix('.pdf').stat().st_size > 0
+    assert not figure.with_suffix('.pdf').exists()
     caption = figure.with_suffix('.txt').read_text()
     assert 'May 2015 to May 2015, one column per month.' in caption
     assert 'A month takes the most severe status of its cycles' in caption
@@ -413,6 +414,12 @@ def test_fill_colors_stay_distinct_with_color_vision_deficiencies(deficiency):
                     [color for _, color in obs_usage_dashboard.CHANGES.values()],
                     SOURCE_COLORS):
         assert fs.min_color_difference(palette, deficiency) >= 20
+
+
+def test_cell_text_contrasts_with_every_fill():
+    """Text on status and change fills reaches the WCAG 4.5:1 contrast for text."""
+    for _, color in [*STATUSES.values(), *obs_usage_dashboard.CHANGES.values()]:
+        assert fs.contrast_ratio(color, text_color(color)) >= 4.5
 
 
 def test_width_is_an_ams_width():

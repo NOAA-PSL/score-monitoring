@@ -58,9 +58,9 @@ GRID_COLOR = '#D0D1D1'  # CU Boulder light gray, 50% tint
 # source strips: none, CU Gold, CIRES turquoise (50% tint), mixed (CU light gray)
 SOURCE_COLORS = ['#FFFFFF', '#CFB87C', '#99CCE5', '#A2A4A3']
 # names of the fill colors in captions
-COLOR_NAMES = {'#000000': 'black', '#FFFFFF': 'white', '#BBBBBB': 'gray', '#A2A4A3': 'gray',
-               '#D55E00': 'vermillion', '#FFB82B': 'amber', '#058750': 'green',
-               '#56B4E9': 'sky blue', '#CFB87C': 'gold', '#99CCE5': 'light blue'}
+COLOR_NAMES = {'#000000': 'black', '#FFFFFF': 'white', '#A2A4A3': 'gray',
+               '#D0614C': 'red', '#E3C961': 'amber', '#336666': 'green',
+               '#3399CC': 'turquoise', '#CFB87C': 'gold', '#99CCE5': 'light blue'}
 GROUP_FILES = {RADIANCE: 'radiance', OZONE: 'ozone', CONVENTIONAL: 'conventional'}
 GROUP_ROWS = {RADIANCE: 'satellite sensor', OZONE: 'ozone sensor',
               CONVENTIONAL: 'conventional variable and PrepBUFR report type'}
@@ -248,8 +248,8 @@ def paginate(rows, capacity):
 
 
 def text_color(hex_color):
-    red, green, blue = (int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5))
-    return 'black' if 0.299 * red + 0.587 * green + 0.114 * blue > 0.6 else 'white'
+    """Black or white, whichever contrasts more with the fill ``hex_color``."""
+    return max(('black', 'white'), key=lambda color: fs.contrast_ratio(hex_color, color))
 
 
 def x_ticks(columns, resolution, style, cell_w):

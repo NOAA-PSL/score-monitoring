@@ -12,7 +12,9 @@ Boulder branding, then CIRES branding.
 
 * Figures are drawn at a journal width (WIDTHS) with the style sheets
   (use_style, subplots): 8 pt text, 7 pt legends, lines at least 0.25 pt.
-  Multi-panel monitoring figures use the AMS full-page width and grow downward.
+  Multi-panel monitoring figures use the AMS full-page width and grow downward;
+  on the web they have no panel letters (label_panels is for publications) and
+  repeat the experiment legend in the left panel of each row.
 * Series take the style's six line colors, each with its own dash pattern
   (line_style). CU Gold fails contrast on white, so it only fills there.
 * Colormaps are colorCET (Kovesi 2015) whose lightness follows the data:
@@ -29,10 +31,10 @@ Boulder branding, then CIRES branding.
   and a scale bar.
 * Movies and --dark_theme figures use the dark theme (DARK_THEME,
   DARK_LINE_COLORS).
-* save_figure checks a figure, then writes a 600 ppi PNG, a vector PDF with
-  embedded fonts and the caption (.txt) side by side. Operational monitoring
-  figures keep their titles (allow_title=True); publication figures put them in
-  the caption.
+* save_figure checks a figure, then writes a 600 ppi PNG and the caption (.txt)
+  side by side, and on request (formats, $SCORE_FIGURE_FORMATS="png pdf") a
+  vector PDF with embedded fonts. Operational monitoring figures keep their
+  titles (allow_title=True); publication figures put them in the caption.
 """
 
 import os
@@ -439,13 +441,47 @@ def rasterize_dense(fig, points=RASTERIZE_POINTS):
 
 def _formats(formats):
     if formats is None:
-        formats = os.environ.get("SCORE_FIGURE_FORMATS", "png pdf")
+        formats = os.environ.get("SCORE_FIGURE_FORMATS", "png")
     if isinstance(formats, str):
         formats = formats.replace(",", " ").split()
     unknown = set(formats) - {"png", "pdf"}
     if unknown or not formats:
         raise ValueError(f"figure formats must be png and/or pdf, not {sorted(unknown) or formats}")
     return tuple(formats)
+
+
+def fit_titles(fig):
+    """Re-wrap title lines wider than their panel (the figure, for the suptitle).
+
+    wrap() estimates text widths; this measures them after the layout, so no
+    title runs into the next panel or off the figure.
+    """
+    fig.draw_without_rendering()
+    renderer = fig.canvas.get_renderer()
+    pairs = [(t, ax.get_window_extent(renderer).width) for ax in fig.axes
+             for t in (ax.title, ax._left_title, ax._right_title)]
+    if fig._suptitle is not None:
+        pairs.append((fig._suptitle, 0.98 * fig.bbox.width))
+    for text, width in pairs:
+        original = text.get_text()
+        if not original or text.get_window_extent(renderer).width <= width:
+            continue
+
+        def fits(line):
+            text.set_text(line)
+            return text.get_window_extent(renderer).width <= width
+
+        lines = []
+        for line in original.split("\n"):
+            current = ""
+            for word in line.split(" "):
+                candidate = f"{current} {word}" if current else word
+                if current and not fits(candidate):
+                    lines.append(current)
+                    candidate = word
+                current = candidate
+            lines.append(current)
+        text.set_text("\n".join(lines))
 
 
 def save_figure(fig, path, caption, number=None, journal="ams", statistics=False,
@@ -456,9 +492,11 @@ def save_figure(fig, path, caption, number=None, journal="ams", statistics=False
     the PDF (vector, fonts embedded as TrueType, long data series rasterized at
     600 ppi by rasterize_dense) and the caption (.txt) are
     written side by side. ``formats`` (default: $SCORE_FIGURE_FORMATS, else
-    "png pdf") selects the image files. The caption starts with the journal's
-    figure label when ``number`` is given. The figure must be a journal width
-    and have no title unless ``allow_title`` (operational monitoring figures);
+    "png", for the web; "png pdf" adds the PDF) selects the image files. The
+    caption starts with the journal's figure label when ``number`` is given.
+    The figure must be a journal width and have no title unless
+    ``allow_title`` (operational monitoring figures); fit_titles re-wraps
+    titles wider than their panel;
     lines must follow check_lines and colormapped artists check_colors. Maps
     must use equal-area projections, which are added to the caption, a
     background, labeled gridlines and a scale bar. With ``statistics=True``
@@ -477,6 +515,8 @@ def save_figure(fig, path, caption, number=None, journal="ams", statistics=False
         _check_maps(fig, geo_axes, caption)
     if statistics and not caption.statistics:
         raise ValueError("the caption must state the statistics shown in the figure")
+
+    fit_titles(fig)
 
     path = Path(path)
     stem = path.with_suffix("") if path.suffix.lower() in (".png", ".pdf", ".txt") else path
