@@ -1,0 +1,135 @@
+# AGENTS.md
+
+Read this at the start of every session; Copilot and other coding agents load
+it automatically. It describes how SCORE runs on the cloud cluster and the
+rules for working there. Task status belongs in issues, not here.
+
+## SCORE cloud cluster (shared section)
+
+Keep this section identical in NOAA-PSL/score-monitoring and
+NOAA-PSL/score-plotting.
+
+### Storage: what survives a crash
+
+- **Persistent:** `/media/darr`. It holds:
+  - the source checkouts (`/media/darr/src`);
+  - micromamba (`/media/darr/bin/micromamba`, root prefix
+    `/media/darr/opt/micromamba`) and its environments;
+  - the site configuration (`/media/darr/etc`);
+  - the results (`/media/darr/results`, `/media/darr/results_beta`).
+
+  Cylc run directories are on `/media/f_input_reanal_prod_data` (see below).
+- **Ephemeral:** home directories and crontabs are destroyed when the cluster
+  crashes or is rebuilt. Home holds only:
+  - `~/.bashrc` and `~/.bash_profile`;
+  - `~/cylc-run` (the links to the run directories);
+  - logs of sbatch jobs started from cron.
+
+  Never keep anything that must survive in home, and never edit the profiles
+  there.
+
+### The login node
+
+- It has little memory. If a process exhausts it, the whole cluster crashes
+  and home is wiped.
+- Use it only for git, the scheduler (`sbatch`, `squeue`, `sacct`,
+  `scancel`) and short log reads (`grep`, `tail`). Never run score-db
+  queries, plotting, test suites or other heavy Python there.
+- Everything else runs as a Slurm job on a compute node, as in production.
+  The partitions are:
+  - `medmem`: always on;
+  - `batch`: autoscaled, takes about 5 minutes to boot;
+  - `bigmem`.
+- Email does not work. Use `--mail-type=NONE` and an empty `MAILTO`, and
+  check jobs with `sacct`, `squeue` and their logs.
+
+### Recovery after a crash
+
+- The scripts in `/media/darr/etc` (`append_bashrc.bash`,
+  `append_bashrc_user.bash`, `append_bashrc_install_score.bash`) are appended
+  to the new profiles. They point the shell at the micromamba in
+  `/media/darr` and activate the production or development environment. Read
+  a script before running it, and ask the maintainer which one applies.
+- `~/.bash_profile` does three things:
+  - activates the environment;
+  - sets `CYLC_SITE_CONF_PATH=/media/darr/etc/cylc`;
+  - sources `/media/darr/etc/bash_completion.d/cylc-bash-completion`.
+- The site `global.cylc` (in `$CYLC_SITE_CONF_PATH`) sets
+  `[install][symlink dirs][[localhost]] run = /media/f_input_reanal_prod_data`.
+  Installed workflows therefore run on persistent storage, but `~/cylc-run`
+  itself, the links, is in home.
+- **Crontab:** score-plotting keeps its crontab block in git (`cron/crontab`,
+  installed with `cron/install.sh`). An hourly line copies the whole crontab
+  to `$SCORE_PLOTTING_RESULTS/logs/crontab.txt`. After a rebuild, restore it
+  with `crontab /media/darr/results_beta/logs/crontab.txt` (score-plotting
+  `cron/README.md`). `install.sh` also saves the previous crontab to
+  `~/.local/state/score-plotting/`, but that is in home, so it is not a
+  backup.
+
+### Environments
+
+- `darr_score_sqlalchemy1_env`: production. A teammate's harvest
+  (score-monitoring workflows calling score-hv) runs in it. Don't modify the
+  environment, its packages or the harvest.
+- `darr_score_sqlalchemy1_dev_env`: development. score-plotting jobs and
+  score-monitoring development use it.
+- The SCORE packages are installed with `pip install`, not as editable
+  installs. Jobs import the copy in `site-packages`, not the checkout, so
+  reinstall after changing a checkout. Deployments don't use `PYTHONPATH`.
+- Database credentials come from the `.env` installed with score-db. Never
+  print, copy or commit it.
+
+### On-prem web server
+
+- A script on the on-prem server pulls the figures from the cluster into the
+  live web folder once a day.
+- Don't edit or run that pull script, don't write to the live web folder, and
+  don't check the public website. The maintainer checks the public figures by
+  hand, so automated checks stop at the on-prem web folder.
+- Home on the on-prem server has a 100 GB quota, and most of it is used. Put
+  test output only in `~/f_input_reanal_prod/web_monitor_staging`, and keep
+  it small.
+
+### Working with the maintainer
+
+- The maintainer runs every cluster and on-prem command. Give one paste-ready
+  command or short block at a time, labelled **cluster login**,
+  **Slurm compute** or **on-prem**, then wait for the (redacted) output. Ask
+  before submitting a job or transferring files.
+- Never ask for credentials, SSH details, `.env` contents or full logs. Ask
+  for a targeted `grep` or `tail` instead.
+- Open draft PRs only. Never merge, squash or deploy, and don't change cron,
+  Cylc workflows or the production harvest unless the maintainer asks.
+  Deployment branches (`rc/*`, `production`) change only through `--no-ff`
+  merges, which the maintainer does. Preserve existing commits and
+  authorship.
+- These repositories are public. Never commit email addresses, IP addresses,
+  usernames, hostnames or SSH key names; use placeholders such as
+  `<USER>@<CLUSTER>`.
+- Ongoing work is tracked in issues, for example score-plotting#30 and
+  score-monitoring#48. Read the newest handoff before resuming.
+- GSI radiance stat names are misleading. `variance` is the observation-error
+  standard deviation in K, negative for passive channels. `sqrt_bias` is the
+  RMS of the departure after bias correction. Never rename the score-db keys
+  (`{sensor}_{stat}_GSIstage_{N}`). See the glossary comment in
+  score-plotting#30.
+
+## score-monitoring
+
+- The production harvest is a teammate's set of Cylc workflows, which call
+  score-hv and write to score-db. It runs in `darr_score_sqlalchemy1_env`.
+  Unless the maintainer asks, don't stop, reinstall, edit or re-run those
+  workflows, and don't write to their outputs.
+- `/media/darr/src/score-monitor-beta` (`rc/production-2026-12-11`) is the
+  checkout that score-plotting's obs-usage dashboard job uses
+  (`SCORE_MONITORING_DIR`).
+- Cylc run directories are under `/media/f_input_reanal_prod_data/cylc-run/`
+  (set by the site `global.cylc`, see above). Job logs are in
+  `~/cylc-run/WORKFLOW/runN/log/job/CYCLE/TASK/NN/`.
+- On `rc/production-2026-12-11`, obs-usage records are archived in
+  `/media/darr/results/obs_usage_archive`, one directory per
+  `EXPERIMENT_NAME`. Records are only ever appended. Keep
+  `OBS_USAGE_ARCHIVE_DIR` outside `cylc-run` so that `cylc clean` can't
+  remove it.
+- A workflow's `.env` file (made from `env_example`) holds credentials. Never
+  print, copy or commit it.
