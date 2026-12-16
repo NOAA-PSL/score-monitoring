@@ -126,6 +126,25 @@ NOAA-PSL/score-plotting.
 - Cylc run directories are under `/media/f_input_reanal_prod_data/cylc-run/`
   (set by the site `global.cylc`, see above). Job logs are in
   `~/cylc-run/WORKFLOW/runN/log/job/CYCLE/TASK/NN/`.
+- Installed workflows on 2026-12-16, under that directory:
+  - `score-monitoring/cylc_scout_v2/scout_<stream>_gdas_gsi_soca_installN`:
+    the v2 scout-run monitoring workflows, one install per stream (1988,
+    1993, 1997, 2003, 2008, 2013, 2018, 2023, `osst_1997`, `overlap_1997`).
+    score-plotting's movie job reads map frames from their `work/`
+    directories (`SCOUT_WORK` in score-plotting `cron/crontab`).
+  - `score-monitoring/cylc_scout_sfs/`: the SFS 2023 scout run and a test.
+  - `score-monitoring/cylc_ufs_replay_ext/forward_2025_installN`: the UFS
+    replay extension.
+  - `cylc_gsi_obs_usage_dashboard_*`: the obs-usage dashboard workflows,
+    including the `2015check` experiment and tests.
+
+  Treat all of them as in use. `cylc scan` lists only your own running
+  workflows, not the teammate's. To see what is installed (a directory
+  listing, safe on the login node), run:
+  ```
+  find /media/f_input_reanal_prod_data/cylc-run -mindepth 1 -maxdepth 5 \
+      -type d -name 'run[0-9]*' -prune | sed -E 's|/run[0-9]+$||' | sort -u
+  ```
 - On `rc/production-2026-12-11`, obs-usage records are archived in
   `/media/darr/results/obs_usage_archive`, one directory per
   `EXPERIMENT_NAME`. Records are only ever appended. Keep
