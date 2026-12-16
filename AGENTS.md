@@ -21,10 +21,16 @@ NOAA-PSL/score-plotting.
   - the results (`/media/darr/results`, `/media/darr/results_beta`).
 
   Cylc run directories are on `/media/f_input_reanal_prod_data` (see below).
+
+  `/media/darr` is nearly full (98 %, about 100 GB free, in December 2026).
+  Check `df -h /media/darr` before writing large output, keep scratch output
+  small, and remove it when done.
 - **Ephemeral:** home directories and crontabs are destroyed when the cluster
   crashes or is rebuilt. Home holds only:
   - `~/.bashrc` and `~/.bash_profile`;
   - `~/cylc-run` (the links to the run directories);
+  - git and editor settings (`~/.gitconfig`, `~/.vim`), which users restore
+    with their own setup scripts;
   - logs of sbatch jobs started from cron.
 
   Never keep anything that must survive in home, and never edit the profiles
@@ -61,10 +67,16 @@ NOAA-PSL/score-plotting.
     `/media/darr/share/$USER`; activates `darr_replay_eval_env`. Not for
     SCORE, and no Cylc settings.
 
-  None of them activates `darr_score_sqlalchemy1_dev_env`; the maintainer's
-  profile sets that separately. The scripts append rather than replace, so
-  running one twice duplicates the lines. Agents never run them, because they
-  edit the profiles in home.
+  None of them activates `darr_score_sqlalchemy1_dev_env`. Users keep their
+  own copies under `/media/darr/share/$USER` (at the top level or in
+  `scripts/`), and a copy can differ from the one in `/media/darr/etc`. The
+  maintainer's copy of `append_bashrc_install_score.bash`, for example,
+  activates `darr_score_sqlalchemy1_dev_env` and also appends `. ~/.bashrc`.
+  Check which environment `~/.bash_profile` actually activates. Copies whose
+  `PROJECT_DIR` is not `/media/darr` (for example `/contrib/$USER`) are for
+  other systems. The scripts append rather than replace, so running one twice
+  duplicates the lines. Agents never run them, because they edit the profiles
+  in home.
 - `~/.bash_profile` does three things:
   - activates the environment;
   - sets `CYLC_SITE_CONF_PATH=/media/darr/etc/cylc`;
