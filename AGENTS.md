@@ -13,6 +13,8 @@ NOAA-PSL/score-plotting.
 
 - **Persistent:** `/media/darr`. It holds:
   - the source checkouts (`/media/darr/src`);
+  - each user's own source code and scripts (`/media/darr/share/$USER`),
+    which are kept there instead of in home;
   - micromamba (`/media/darr/bin/micromamba`, root prefix
     `/media/darr/opt/micromamba`) and its environments;
   - the site configuration (`/media/darr/etc`);
