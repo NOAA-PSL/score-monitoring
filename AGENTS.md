@@ -125,11 +125,25 @@ NOAA-PSL/score-plotting.
   before submitting a job or transferring files.
 - Never ask for credentials, SSH details, `.env` contents or full logs. Ask
   for a targeted `grep` or `tail` instead.
-- Open draft PRs only. Never merge, squash or deploy, and don't change cron,
-  Cylc workflows or the production harvest unless the maintainer asks.
-  Deployment branches (`rc/*`, `production`) change only through `--no-ff`
-  merges, which the maintainer does. Preserve existing commits and
-  authorship.
+- Open draft PRs. Keep release integration separate from human review:
+  - Merge a PR only when the maintainer has specifically authorized that
+    merge, its checks pass, and its head and scope still match what was
+    reviewed. Otherwise stop and report the blocker.
+  - Never merge into `main` or `develop`. Other branches (`rc/*`,
+    `production`, review branches) are eligible only when specifically
+    authorized.
+  - Land with a merge commit (`--no-ff`). Never squash, rebase or rewrite
+    history, and preserve existing commits and authorship.
+  - Split large changes into ordinary dependent PRs, each based on the
+    previous PR's branch. Don't use GitHub Stacks.
+  - Don't merge a topic again just to clear its draft when the target
+    already contains it. After a cutover, list which drafts are superseded
+    on their intended base and which still serve as short, ordered review
+    PRs. Don't bulk-close or retarget them.
+- Don't deploy, change installed checkouts, cron, Cylc workflows or the
+  production harvest unless the maintainer asks. The maintainer does the
+  live cutover and checks the first scheduled pull in the on-prem web
+  folder.
 - These repositories are public. Never commit email addresses, IP addresses,
   usernames, hostnames or SSH key names; use placeholders such as
   `<USER>@<CLUSTER>`.
