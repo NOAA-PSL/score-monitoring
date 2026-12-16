@@ -45,11 +45,24 @@ NOAA-PSL/score-plotting.
 
 ### Recovery after a crash
 
-- The scripts in `/media/darr/etc` (`append_bashrc.bash`,
-  `append_bashrc_user.bash`, `append_bashrc_install_score.bash`) are appended
-  to the new profiles. They point the shell at the micromamba in
-  `/media/darr` and activate the production or development environment. Read
-  a script before running it, and ask the maintainer which one applies.
+- After a rebuild, the maintainer runs one of the setup scripts in
+  `/media/darr/etc`. Each script runs `micromamba shell init`, which writes
+  the micromamba block into `~/.bashrc`. It then appends `module load gnu`
+  and a `micromamba activate` line to `~/.bash_profile`; the two SCORE
+  scripts also append the Cylc settings below.
+  - `append_bashrc_install_score.bash`: the micromamba in `/media/darr`;
+    activates `darr_score_sqlalchemy1_env` (production).
+  - `append_bashrc.bash`: the same, but activates `darr_sqlalchemy1_env`. It
+    also appends `. ~/.bashrc` to `~/.bash_profile`, which its comment says
+    is needed on contrib.
+  - `append_bashrc_user.bash`: a personal micromamba under
+    `/media/darr/share/$USER`; activates `darr_replay_eval_env`. Not for
+    SCORE, and no Cylc settings.
+
+  None of them activates `darr_score_sqlalchemy1_dev_env`; the maintainer's
+  profile sets that separately. The scripts append rather than replace, so
+  running one twice duplicates the lines. Agents never run them, because they
+  edit the profiles in home.
 - `~/.bash_profile` does three things:
   - activates the environment;
   - sets `CYLC_SITE_CONF_PATH=/media/darr/etc/cylc`;
@@ -138,9 +151,10 @@ NOAA-PSL/score-plotting.
   - `cylc_gsi_obs_usage_dashboard_*`: the obs-usage dashboard workflows,
     including the `2015check` experiment and tests.
 
-  Treat all of them as in use. `cylc scan` lists only your own running
-  workflows, not the teammate's. To see what is installed (a directory
-  listing, safe on the login node), run:
+  The maintainer runs no Cylc workflows; the production monitoring
+  workflows are the teammate's. Treat all of them as in use. `cylc scan`
+  lists only your own running workflows, not the teammate's. To see what is
+  installed (a directory listing, safe on the login node), run:
   ```
   find /media/f_input_reanal_prod_data/cylc-run -mindepth 1 -maxdepth 5 \
       -type d -name 'run[0-9]*' -prune | sed -E 's|/run[0-9]+$||' | sort -u
