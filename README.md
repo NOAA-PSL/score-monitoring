@@ -83,7 +83,9 @@ python scripts/obs_usage_dashboard.py --gsistat-dir /path/to/gsistats \
 * One gsistat log per cycle is expected, named by the strftime pattern
   `--file-format` (default `$OBS_USAGE_FILE_FORMAT` or
   `gsistats.%Y%m%d%H_control`); `--cycle-hours` sets the cycle interval.
-  Missing or unreadable logs are drawn grey.
+  Missing or unreadable logs are drawn grey. A log cut short (a partial copy
+  or a failed GSI run) counts as unreadable: it lacks a pass of a section or
+  the last outer loop's minimization (see `scripts/obs_usage_gsistat.py`).
 * `--resolution cycle` (default) draws one column per cycle and one page per
   month. `--resolution month` draws one column per month; a month is only
   green if every cycle was, and cells show how many cycles failed.
@@ -251,9 +253,10 @@ python scripts/obs_usage_dashboard.py --archive $OBS_USAGE_ARCHIVE_DIR \
 ```
 
 The first command draws the monthly overview, the second one page per month
-of 6-hourly cycles. `--changed-only` skips pages whose records did not change
-since the last run into the same `--output-dir`, so these can run from cron
-(e.g. daily) instead of in every cycle.
+of 6-hourly cycles. `--changed-only` skips pages whose records, options and
+dashboard code did not change since the last run into the same
+`--output-dir` and whose figures and tables are all still there, so these can
+run from cron (e.g. daily) instead of in every cycle.
 
 **Streams.** Each reanalysis stream (1988, 1993, ...) is its own experiment
 and gets its own charts. To chart the full period, list the streams oldest

@@ -53,6 +53,42 @@ def gsistat(amsua_nobs=(500, 400), ssmis_read=0, ps187_asm=0):
     return [line + '\n' for line in lines]
 
 
+def gsistat_passes(passes=3):
+    """A gsistat log with ``passes`` passes in GSI's order (``cat fort.2*``):
+    every pass of ps (fort.201), ozone (fort.206), radiance (fort.207) and
+    gps (fort.212), then the minimization of outer loops 1..passes-1 (fort.220)."""
+    its = [f'{it:02d}' for it in range(1, passes + 1)]
+    lines = [row for it in its for row in (
+        'current fit of surface pressure data, ranges in mb',
+        f' o-g {it}      ps asm 120 0000       609 -0.362E+00  0.115E+01')]
+    lines += ['OZINFO_READ:  jpch_oz=    1',
+              '  1 sbuv8_n19            lev =    1 use = -1 pob =     0.000']
+    lines += [f'o-g {it} oz n19         sbuv2           7810      7744         0   0.0  0.0'
+              for it in its]
+    lines += ['RADINFO_READ:  jpch_rad=   3',
+              '    1 amsua_n15            chan=     1 var=   1.0 use=  1 ermax=   2.5',
+              '    2 amsua_n15            chan=     2 var=   1.0 use=  1 ermax=   2.5',
+              '    3 hirs4_n19            chan=     1 var=   1.0 use= -1 ermax=   2.5']
+    lines += [row for it in its for row in (
+        f'    1     1 amsua_n15        500    10{STAT}',
+        f'    2     2 amsua_n15        400    10{STAT}',
+        '    it      satellite instrument       # read       # keep      # assim',
+        f'o-g {it} rad   n15          amsua   1000  900  900  1.0 1.0 0.2 0.2',
+        f'o-g {it} rad   n19          hirs4    800  700  0  1.0 1.0 0.2 0.2')]
+    lines += [row for it in its for row in (
+        'current fit of gps data in fractional difference',
+        f' o-g {it}     gps asm   4 0000 count       10       20       30')]
+    lines += [f'cost,grad,step,b,step? = {outer:3d} {inner:3d}  1.0E+05  1.0E+02  1.0E-01'
+              '  1.0E-01  good' for outer in range(1, passes) for inner in (0, 1)]
+    return [line + '\n' for line in lines]
+
+
+def cut_before(lines, text, occurrence=1):
+    """The log up to (not including) the ``occurrence``-th line starting with ``text``."""
+    rows = [i for i, line in enumerate(lines) if line.lstrip().startswith(text.lstrip())]
+    return lines[:rows[occurrence - 1]]
+
+
 def git(repo, *args):
     subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True)
 
@@ -105,6 +141,38 @@ def test_parser_reads_usage_evidence():
     assert usage.oz_summary[1][('n19', 'sbuv2')] == (7810, 7744, 0)
     assert usage.conventional[1][('ps', 'mon', 181, 0)] == 20
     assert not parse_lines(gsistat()[:7]).valid
+
+
+@pytest.mark.parametrize('text, occurrence', [
+    ('    1     1 amsua_n15', 2),  # radiance after pass 1
+    ('    it      satellite instrument', 2),  # pass 2 channels without summary
+    ('o-g 03 rad   n19', 1),  # final radiance summary
+    ('current fit of gps', 1),  # between radiance and gps
+    ('current fit of gps', 2),  # gps after pass 1
+    ('cost,grad,step,b,step? =   2', 1),  # before the last outer loop
+])
+def test_log_cut_short_is_not_evidence(gsinfo_repo, text, occurrence):
+    """A partial copy of a log is unreadable, not evidence of usage: cut after
+    pass 1 of the radiance section it used to look complete and green."""
+    complete = gsistat_passes()
+    assert parse_lines(complete).valid
+    assert status(evaluate(complete, gsinfo_repo), RADIANCE, 'amsua_n15') == 'assimilated'
+    usage = parse_lines(cut_before(complete, text, occurrence))
+    assert not usage.valid
+    assert any(warning.startswith('incomplete log') for warning in usage.warnings)
+    # cut within the last outer loop's minimization, all usage evidence is there
+    last = cut_before(complete, 'cost,grad,step,b,step? =   2', 1)
+    assert parse_lines(complete[:len(last) + 1]).valid
+
+
+@pytest.mark.parametrize('drop', ['o-g 03 rad', 'o-g 03 rad   n19', ' o-g 03     gps'])
+def test_pass_missing_from_one_section_is_not_evidence(drop):
+    """Every pass prints every section, sensor and variable that read data, so
+    a pass missing from one of them means the log is incomplete."""
+    lines = [line for line in gsistat_passes() if not line.startswith(drop)]
+    usage = parse_lines(lines)
+    assert not usage.valid
+    assert any(warning.startswith('incomplete log') for warning in usage.warnings)
 
 
 @pytest.mark.parametrize('ref', ['HEAD', ''])
@@ -428,7 +496,7 @@ def test_record_task_and_archive_dashboard(gsinfo_repo, tmp_path, monkeypatch):
     """Record two cylc runs, the second rewinding 06Z, and chart them."""
     logs = {('run1', '20150501T00'): gsistat(),
             ('run1', '20150501T06'): gsistat(amsua_nobs=(500, 0)),
-            ('run1', '20150501T12'): ['truncated\n'],
+            ('run1', '20150501T12'): cut_before(gsistat_passes(), 'current fit of gps'),
             ('run2', '20150501T06'): gsistat()}
     archive, out = tmp_path / 'archive', tmp_path / 'out'
     for variable, value in [('OBS_USAGE_ARCHIVE_DIR', archive), ('EXPERIMENT_NAME', 'expt'),
@@ -465,3 +533,24 @@ def test_record_task_and_archive_dashboard(gsinfo_repo, tmp_path, monkeypatch):
     assert obs_usage_dashboard.main(chart + ['--changed-only']) == []
     record('run2', '20150501T12', gsistat())
     assert obs_usage_dashboard.main(chart + ['--changed-only'])
+
+
+def test_changed_only_redraws_missing_figures_and_new_code(tmp_path, monkeypatch):
+    """--changed-only skips a page only if its inputs, options and the dashboard
+    code are unchanged and every file it wrote is still there."""
+    for day in (1, 2):
+        append_record(tmp_path, 'expt', make_record(
+            dt.datetime(2023, 1, day),
+            {(RADIANCE, 'amsua_n15'): CycleResult('assimilate', 'assimilated')},
+            source=parse_workflow_id('flow_install0/run1')))
+    out = tmp_path / 'out'
+    chart = ['--archive', str(tmp_path), '--experiment', 'expt', '--start', '2023-01',
+             '--end', '2023-01', '--cycle-hours', '24', '--output-dir', str(out),
+             '--format', 'png', '--changed-only']
+    written = obs_usage_dashboard.main(chart)
+    assert obs_usage_dashboard.main(chart) == []
+    figure = next(path for path in written if path.suffix == '.png')
+    figure.unlink()
+    assert figure in obs_usage_dashboard.main(chart)
+    monkeypatch.setattr(obs_usage_dashboard, 'code_version', lambda: 'changed')
+    assert obs_usage_dashboard.main(chart)

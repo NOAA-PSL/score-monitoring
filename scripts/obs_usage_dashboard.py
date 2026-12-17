@@ -76,6 +76,8 @@ OUTCOMES = (OK_ASSIMILATED, PARTIAL, NOT_ASSIMILATED, NOT_STAGED, UNEXPECTED,
             MONITORED, ABSENT, MISSING)
 UNUSED = CycleResult(OFF, ABSENT)
 STATE_FILE = '.obs_usage_dashboard_state.json'
+SCRIPTS_DIR = Path(__file__).resolve().parent
+CODE_FILES = ('obs_usage_*.py', 'db_test1.py')  # code and labels that shape a page
 CONVENTIONAL_LABEL_KEYS = {'ps': 'fit_psfc_data', 't': 'fit_t_data',
                            'q': 'fit_q_data', 'uv': 'fit_uv_data'}
 # GNSS radio occultation: convinfo/gsistat "type" is the WMO satellite id
@@ -511,15 +513,35 @@ def remove_figures(out, stem):
             path.unlink()
 
 
+def code_version():
+    """Hash of the dashboard code, so --changed-only redraws pages after a change."""
+    digest = hashlib.sha1()
+    for path in sorted({path for pattern in CODE_FILES for path in SCRIPTS_DIR.glob(pattern)}):
+        digest.update(path.name.encode() + b'\0' + path.read_bytes())
+    return digest.hexdigest()
+
+
+def outputs_present(out, summary_json):
+    """True if every figure and table the page wrote last time is still there."""
+    try:
+        summary = json.loads(summary_json.read_text())
+    except (OSError, ValueError):
+        return False
+    names = summary.get('figures', []) + summary.get('tables', [])
+    return bool(summary.get('tables')) and all((out / name).is_file() for name in names)
+
+
 def make_page(args, source, stem, months, columns, column_of, labels, style, state):
     out = Path(args.output_dir)
     signature = hashlib.sha1(json.dumps(
         [vars(args).get(key) for key in sorted(vars(args)) if key != 'changed_only']
-        + [source.signature(month) for month in months], default=str).encode()
+        + [source.signature(month) for month in months] + [code_version()],
+        default=str).encode()
     ).hexdigest()
     status_csv, evidence_csv, summary_json = (
         out / f'{stem}_{name}' for name in ('status.csv', 'evidence.csv', 'summary.json'))
-    if args.changed_only and state.get(stem) == signature and summary_json.is_file():
+    if (args.changed_only and state.get(stem) == signature
+            and outputs_present(out, summary_json)):
         return []
 
     page = build_page(source, months, columns, column_of, (args.as_of, args.upto))
@@ -619,6 +641,7 @@ def make_page(args, source, stem, months, columns, column_of, labels, style, sta
             period.setdefault(group, {}).setdefault(cell.status, 0)
             period[group][cell.status] += 1
     summary['figures'] = [path.name for path in figures]
+    summary['tables'] = [path.name for path in tables]
     summary_json.write_text(json.dumps(summary, indent=2, default=str) + '\n')
     state[stem] = signature
     if not figures:
