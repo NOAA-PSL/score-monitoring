@@ -242,6 +242,30 @@ def test_polar_map_is_saved_with_its_caption(tmp_path, natural_earth):
         assert label.on_ocean
 
 
+def test_polar_labels_do_not_hide_observations(natural_earth):
+    import cartopy.crs as ccrs
+    import shapely
+
+    # sea-ice observations over all the ocean north of 55°N, as in SOCA icec diagnostics
+    fig, ax = _polar_map(extent=(-180, 180, 45, 90))
+    fs.add_graticule(ax, latitudes=(60, 75))
+    lon, lat = np.meshgrid(np.arange(-180.0, 180, 1), np.arange(55.0, 90, 0.5))
+    lon, lat = lon.ravel(), lat.ravel()
+    xy = ax.projection.transform_points(ccrs.PlateCarree(), lon, lat)[:, :2]
+    ocean = ~shapely.contains_xy(fs._projected_land(ax), xy[:, 0], xy[:, 1])
+    ax.scatter(lon[ocean], lat[ocean], c=lat[ocean], s=2, transform=ccrs.PlateCarree())
+    fig.canvas.draw()
+    markers = ax.transData.transform(xy[ocean])
+    for label in ax._graticule_labels[1]:
+        box = label.get_bbox_patch().get_window_extent()
+        assert label.on_ocean or label.on_land
+        assert not ((markers > box.min) & (markers < box.max)).all(axis=1).any()
+    seventy_five = ax._graticule_labels[1][1]
+    assert seventy_five.on_land  # no unobserved ocean on 75°N: over Greenland instead
+    assert seventy_five.get_bbox_patch().get_facecolor() == matplotlib.colors.to_rgba("#EDEDED")
+    assert not fs.unlabeled_gridlines(ax)
+
+
 def test_maps_need_gridlines_a_scale_bar_and_a_background(tmp_path, natural_earth):
     fig, ax = _polar_map()
     with pytest.raises(ValueError, match="scale bar"):

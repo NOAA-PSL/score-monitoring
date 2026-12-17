@@ -802,6 +802,7 @@ def add_stock_background(ax, land="#EDEDED", coast=CU["dark_gray"]):
     ax.add_feature(fill, facecolor=land, edgecolor="none", zorder=0)
     ax.add_feature(lines, facecolor="none", edgecolor=coast, linewidth=0.4, zorder=3)
     ax._stock_background = True
+    ax._land_color = land
 
 
 def add_map_background(ax, elevation=None, **colors):
@@ -878,15 +879,46 @@ def _projected_land(ax):
     return _LAND[key]
 
 
+def _marker_counts(ax, renderer, low, high):
+    """How many observation markers of ``ax`` overlap each pixel box ``low`` to ``high``."""
+    from matplotlib.collections import PathCollection
+
+    points, reach = [], 0.0
+    for c in ax.collections:
+        if isinstance(c, PathCollection) and c.get_visible() and len(c.get_offsets()):
+            offsets = np.ma.compress_rows(np.ma.masked_invalid(c.get_offsets()))
+            points.append(c.get_offset_transform().transform(offsets))
+            radius = np.sqrt(np.max(c.get_sizes(), initial=0)) / 2
+            reach = max(reach, renderer.points_to_pixels(
+                radius + np.max(c.get_linewidths(), initial=0) / 2))
+    counts = np.zeros(len(low), int)
+    if not points:
+        return counts
+    xy = np.concatenate(points)
+    xy = xy[np.isfinite(xy).all(axis=1)]
+    xy = xy[np.argsort(xy[:, 0])]
+    start = np.searchsorted(xy[:, 0], low[:, 0] - reach)
+    stop = np.searchsorted(xy[:, 0], high[:, 0] + reach)
+    for i, (first, last) in enumerate(zip(start, stop)):
+        y = xy[first:last, 1]
+        counts[i] = np.count_nonzero((y > low[i, 1] - reach) & (y < high[i, 1] + reach))
+    return counts
+
+
 class OceanLabel(mtext.Text):
-    """A latitude label placed, at draw time, wholly over ocean inside the map frame.
+    """A latitude label placed, at draw time, inside the map frame where it hides no data.
 
     It sits on its latitude circle at the longitude nearest ``preferred`` where
     its box clears Natural Earth land, so it never covers land data or
     coastlines and needs no outline. Where no such place exists on the line
     (small maps, high latitudes), it sits just beside the line instead, pole-
-    or equatorward. It also keeps clear of the labels in ``siblings`` drawn
-    before it. ``on_ocean`` records whether a place was found at the last draw.
+    or equatorward. On maps of observation locations (``has_locations``) the
+    box must also clear the markers; where no ocean place does (sea-ice
+    observations cover the ice-zone ocean), it sits wholly over land, which
+    carries no observations, in the land colour, or else over ocean where it
+    covers the fewest markers. It also keeps clear of the labels in
+    ``siblings`` drawn before it. ``on_ocean`` and ``on_land`` record where a
+    place was found at the last draw.
     """
 
     def __init__(self, ax, latitude, preferred, **kwargs):
@@ -897,8 +929,9 @@ class OceanLabel(mtext.Text):
         self._geodetic = ccrs.PlateCarree()
         self._placed_for = None
         self._box = None
+        self._ocean_color = (kwargs.get("bbox") or {}).get("facecolor")
         self.siblings = []
-        self.on_ocean = False
+        self.on_ocean = self.on_land = False
         super().__init__(
             0,
             0,
@@ -914,7 +947,8 @@ class OceanLabel(mtext.Text):
         self.set_clip_path(ax.patch)
 
     def _place(self, ax, renderer):
-        """Centers (pixels) of every candidate place, best first, and which clear land."""
+        """Centers (pixels) of every candidate place, best first; which clear land, which
+        lie wholly over land, and how many observation markers each would cover."""
         import shapely
 
         pad = 0.25 * self.get_fontsize() * renderer.points_to_pixels(1)
@@ -946,17 +980,32 @@ class OceanLabel(mtext.Text):
         for other in earlier:
             if other._box is not None:
                 inside &= ~((low < other._box[1]).all(axis=1) & (high > other._box[0]).all(axis=1))
+        land = _projected_land(ax)
         clear = np.zeros(len(centers), bool)
-        clear[inside] = ~shapely.intersects(_projected_land(ax), boxes[inside])
-        return centers, clear, size
+        clear[inside] = ~shapely.intersects(land, boxes[inside])
+        over_land = np.zeros(len(centers), bool)
+        covered = np.zeros(len(centers), int)
+        if has_locations(ax):
+            over_land[inside] = shapely.contains(land, boxes[inside])
+            covered[inside] = _marker_counts(ax, renderer, low[inside], high[inside])
+        return centers, clear, over_land, covered, size
 
     def draw(self, renderer):
         ax = self.axes
-        key = (tuple(ax.bbox.bounds), ax.get_extent())
+        key = (tuple(ax.bbox.bounds), ax.get_extent(), len(ax.collections))
         if key != self._placed_for:
-            centers, clear, size = self._place(ax, renderer)
-            self.on_ocean = bool(clear.any())
-            best = int(np.argmax(clear)) if self.on_ocean else 0
+            centers, clear, over_land, covered, size = self._place(ax, renderer)
+            ocean, land = clear & (covered == 0), over_land & (covered == 0)
+            if clear.any() and not (ocean.any() or land.any()):
+                ocean = clear & (covered == covered[clear].min())
+            self.on_ocean = bool(ocean.any())
+            self.on_land = not self.on_ocean and bool(land.any())
+            best = int(np.argmax(ocean if self.on_ocean else land)) if (
+                self.on_ocean or self.on_land) else 0
+            patch = self.get_bbox_patch()
+            if patch is not None and self._ocean_color is not None:
+                patch.set_facecolor(getattr(ax, "_land_color", self._ocean_color)
+                                    if self.on_land else self._ocean_color)
             self.set_position(ax.transData.inverted().transform(centers[best]))
             self._box = (centers[best] - size / 2, centers[best] + size / 2)
             self._placed_for = key
@@ -973,8 +1022,9 @@ def add_graticule(ax, latitudes=NORTHERN_LATITUDES, color=CU["light_gray"], alph
     is labeled once, wholly over ocean, at the longitude nearest
     ``label_longitude`` (the Atlantic by default) where the label clears land:
     on the line, with a box in the ocean colour interrupting the line behind
-    it, or else just beside it (OceanLabel). On other maps, latitudes are
-    labeled at the frame.
+    it, or else just beside it. On maps of observation locations it also
+    clears the markers, over land (in the land colour) where no ocean place
+    does (OceanLabel). On other maps, latitudes are labeled at the frame.
     """
     import cartopy.crs as ccrs
     import pyproj
@@ -1025,7 +1075,8 @@ def unlabeled_gridlines(ax):
     """Gridlines from ``add_graticule`` without a visible label; call after drawing.
 
     Only lines that cross the map frame need one. Latitude labels inside the
-    frame count only if they sit wholly over ocean.
+    frame count only if they found their place over ocean or, on maps of
+    observation locations, over land (OceanLabel).
     """
     import cartopy.crs as ccrs
 
@@ -1056,7 +1107,8 @@ def unlabeled_gridlines(ax):
         return frame.contains_points(artist.get_window_extent(renderer).corners()).all()
 
     texts = {a.get_text() for a in lines.label_artists if shown(a)}
-    texts |= {a.get_text() for a in inline if a.on_ocean and shown(a) and within_frame(a)}
+    texts |= {a.get_text() for a in inline
+              if (a.on_ocean or a.on_land) and shown(a) and within_frame(a)}
     latitudes, longitudes = ax._graticule
     wanted = [
         latitude_label(v) for v in latitudes if crosses_frame(around, np.full_like(around, v))
