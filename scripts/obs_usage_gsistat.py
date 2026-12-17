@@ -17,6 +17,15 @@ and assimilated are kept:
   prints a negative variance for channels with iuse_rad < 1)
 * radiance and ozone ``o-g NN rad|oz sat inst read keep assim ...`` summaries
 * conventional fit tables (``o-g NN var asm|rej|mon typ styp ... count``)
+
+A log is valid only if it is complete. The gsistat log is ``cat fort.2*`` of
+the GSI run: every pass of each conventional variable (fort.201 ps to fort.214
+tcp, with ozone in fort.206 and radiance in fort.207), then the minimization
+(fort.220, ``cost,grad,step,b,step? = outer inner ...``). Each pass prints a
+radiance summary header and every variable and sensor that read data (read
+counts are fixed when the data are read), and the minimization covers outer
+loops 1 .. passes - 1, so a log cut short (a partial copy, a failed job) lacks
+a pass somewhere or the last outer loop's minimization.
 """
 
 import re
@@ -35,6 +44,7 @@ SUMMARY = re.compile(
     r'^\s*o-g\s+(\d+)\s+(rad|oz)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\d+)\s+(\d+)\b')
 RAD_SUMMARY_HEADER = re.compile(r'satellite\s+instrument\s+#\s*read')
 CONVENTIONAL_HEADER = re.compile(r'^\s*current v?fit of ')
+MINIMIZATION = re.compile(r'^\s*cost,grad,step,b,step\? =\s*(\d+)\s+\d+')
 
 
 @dataclass
@@ -53,17 +63,19 @@ class CycleUsage:
     conventional: dict = field(default_factory=dict)  # it -> {(var, use, typ, styp): count}
     rad_summary_headers: int = 0
     conventional_headers: int = 0
+    outer_loops: int = 0  # last outer loop in the minimization output
+    incomplete: list = field(default_factory=list)  # why the log looks cut short
     warnings: list = field(default_factory=list)
 
     @property
     def valid(self):
-        """True when the log contains the sections the dashboard relies on.
+        """True when the log is complete and has the sections the dashboard relies on.
 
         A truncated or failed GSI log is treated like a missing cycle rather
         than as evidence that observations were not used.
         """
         return (self.conventional_headers > 0 and self.rad_summary_headers > 0
-                and bool(self.rad_config))
+                and bool(self.rad_config) and not self.incomplete)
 
 
 def _conventional_count(fields):
@@ -142,6 +154,10 @@ def parse_lines(lines, path=''):
         if CONVENTIONAL_HEADER.match(line):
             usage.conventional_headers += 1
             continue
+        match = MINIMIZATION.match(line)
+        if match:
+            usage.outer_loops = max(usage.outer_loops, int(match.group(1)))
+            continue
         match = RAD_CONFIG.match(line)
         if match:
             rad_remaining = int(match.group(1))
@@ -172,10 +188,40 @@ def parse_lines(lines, path=''):
                     pending_channels.append((expected, nobs))
 
     if rad_remaining or oz_remaining:
-        usage.warnings.append('usage flag table truncated')
+        usage.incomplete.append('usage flag table truncated')
     if pending_channels:
-        usage.warnings.append('radiance channel diagnostics without summary')
+        usage.incomplete.append('radiance channel diagnostics without summary')
+    usage.incomplete += missing_passes(usage)
+    usage.warnings += [f'incomplete log: {reason}' for reason in usage.incomplete]
     return usage
+
+
+def missing_passes(usage):
+    """Passes missing from a log that has its required sections (module docstring)."""
+    passes = set(usage.conventional)
+    if not (passes and usage.rad_summary_headers and usage.rad_config):
+        return []  # not valid anyway
+    reasons = []
+    if usage.rad_summary_headers != len(passes):
+        reasons.append(f'{usage.rad_summary_headers} radiance summaries '
+                       f'for {len(passes)} passes')
+    sensors = {key for rows in usage.rad_summary.values() for key in rows}
+    for it in sorted(passes):
+        lacking = sensors - set(usage.rad_summary.get(it, {}))
+        if lacking:
+            reasons.append(f'pass {it} radiance summary lacks {len(lacking)} of '
+                           f'{len(sensors)} sensors')
+    variables = defaultdict(set)
+    for it, table in usage.conventional.items():
+        for var, *_ in table:
+            variables[var].add(it)
+    for var, its in sorted(variables.items()):
+        if its != passes:
+            reasons.append(f'{var} lacks pass ' + ', '.join(map(str, sorted(passes - its))))
+    if usage.outer_loops != max(passes) - 1:
+        reasons.append(f'minimization output for {usage.outer_loops} of '
+                       f'{max(passes) - 1} outer loops')
+    return reasons
 
 
 def parse_gsistat(path):
